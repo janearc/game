@@ -90,6 +90,25 @@ func TestBlobsLeaveOutTheExcluded(t *testing.T) {
 	}
 }
 
+func TestBlobsExceptDoesNotReadAnExactExcludedFile(t *testing.T) {
+	t.Parallel()
+	work, runner := mocked(t)
+	list := []string{"ls-tree", "-r", "-z", "HEAD"}
+	batch := []string{"cat-file", "--batch"}
+	first := runner.EXPECT().Run("/work", "", nil, list).
+		Return(listing("blob", ".game", ".game5/project.game"), nil)
+	then := runner.EXPECT().Run("/work", "0123\n", nil, batch).
+		Return("0123 blob 1\nx\n", nil)
+	gomock.InOrder(first, then)
+	got := &gathered{}
+	if err := work.BlobsExcept("HEAD", nil, []string{".game"}, got.take); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.names, []string{".game5/project.game"}) {
+		t.Fatalf("got %v", got.names)
+	}
+}
+
 func TestBlobsOfATreeWithNoFilesGiveNothing(t *testing.T) {
 	t.Parallel()
 	work, _ := fixture(t)

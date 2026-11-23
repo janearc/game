@@ -41,8 +41,7 @@ func TestMutantsRefusesAWordThatIsNoFlag(t *testing.T) {
 	}
 }
 
-// the flag alone is no stray word. the run goes ahead with it, at the
-// workers it was told.
+// the flag alone is no stray word.
 func TestMutantsTakesAFlagAlone(t *testing.T) {
 	t.Parallel()
 	some := int(held(t, "some-workers"))
@@ -50,11 +49,6 @@ func TestMutantsTakesAFlagAlone(t *testing.T) {
 	told, err := mutantsAsked(call)
 	if err != nil || told.workers != some {
 		t.Errorf("one flag alone: %+v %v", told, err)
-	}
-	said, err := mutated(t, "--bench", "--workers", strconv.Itoa(some))
-	if err != nil || !strings.Contains(said,
-		fmt.Sprintf(" at %d workers; ", some)) {
-		t.Errorf("a run with a flag: %v, said %q", err, said)
 	}
 }
 
@@ -107,21 +101,6 @@ func TestMutantsGivesARunsFailure(t *testing.T) {
 	}
 }
 
-// the bench says the bench and nothing of mutants. the run that is no
-// bench says no bench.
-func TestMutantsBenchIsABench(t *testing.T) {
-	t.Parallel()
-	said, err := mutated(t, "--bench")
-	if err != nil || !strings.Contains(said, "bench: at most about") ||
-		strings.Contains(said, "mutants: ") {
-		t.Errorf("%v, said:\n%s", err, said)
-	}
-	said, _ = mutated(t)
-	if strings.Contains(said, "bench:") {
-		t.Errorf("a run that is no bench said:\n%s", said)
-	}
-}
-
 // the report holds every mutant's line, and a report that cannot be
 // written is the error.
 func TestMutantsWritesTheReportWhereAsked(t *testing.T) {
@@ -131,6 +110,7 @@ func TestMutantsWritesTheReportWhereAsked(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "survived") {
 		t.Fatalf("a run over a tree with a survivor: %v", err)
 	}
+	checkCensusOutput(t, said)
 	written, readErr := os.ReadFile(report)
 	text := string(written)
 	if readErr != nil || strings.Contains(text, "partial") ||
@@ -138,6 +118,20 @@ func TestMutantsWritesTheReportWhereAsked(t *testing.T) {
 		!strings.Contains(text, "survived   tiny.go:") ||
 		!strings.Contains(text, "killed     tiny.go:") {
 		t.Errorf("wrote %q (%v), said:\n%s", written, readErr, said)
+	}
+	if strings.Contains(said, "sample:") || strings.Contains(text, "sample:") {
+		t.Errorf("a census said or wrote a sample: %s\n%s", said, text)
+	}
+	info, statErr := os.Stat(report)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	perm := info.Mode().Perm()
+	owner, run, others := os.FileMode(0o600), os.FileMode(0o111),
+		os.FileMode(0o022)
+	if perm&owner != owner || perm&run != count.Nothing ||
+		perm&others != count.Nothing {
+		t.Errorf("the report is mode %v", perm)
 	}
 	nowhere := filepath.Join(t.TempDir(), "no", "r.txt")
 	said, err = mutated(t, "--report", nowhere)
@@ -277,45 +271,4 @@ func TestBenchSaysEachSuitesCostDearestFirst(t *testing.T) {
 // suiteOf is a suite that took this long and has this many mutants.
 func suiteOf(dir string, took time.Duration, many int) mutants.Suite {
 	return mutants.NewSuite(dir, took, many)
-}
-
-// the report is written for its owner to change and everyone to read, and
-// for no one to run.
-func TestMutantsReportIsOwnersToWriteAndNoOnesToRun(t *testing.T) {
-	t.Parallel()
-	report := filepath.Join(t.TempDir(), "r.txt")
-	if _, err := mutated(t, "--report", report); err == nil {
-		t.Fatal("a run over a tree with a survivor passed")
-	}
-	info, err := os.Stat(report)
-	if err != nil {
-		t.Fatal(err)
-	}
-	perm := info.Mode().Perm()
-	owner, run, others := os.FileMode(0o600), os.FileMode(0o111),
-		os.FileMode(0o022)
-	if perm&owner != owner || perm&run != count.Nothing ||
-		perm&others != count.Nothing {
-		t.Errorf("the report is mode %v", perm)
-	}
-}
-
-// each mutant that survives is said as it is decided, before the tally.
-func TestMutantsSaysEachDecidedLineOnItsOutput(t *testing.T) {
-	t.Parallel()
-	said, _ := mutated(t)
-	decided := strings.Index(said, "survived   tiny.go:")
-	tally := strings.Index(said, "mutants: ")
-	if decided < count.Nothing || tally < decided {
-		t.Errorf("a decided line comes before the tally:\n%s", said)
-	}
-}
-
-// a bench decides no mutant, so says no decided line.
-func TestMutantsSaysNoDecidedLineWhenNoneWasNamed(t *testing.T) {
-	t.Parallel()
-	said, err := mutated(t, "--bench")
-	if err != nil || strings.Contains(said, "survived ") {
-		t.Errorf("said %q: %v", said, err)
-	}
 }

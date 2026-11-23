@@ -1,9 +1,11 @@
 package main
 
-// game cover: how much of a project its Go tests run, file by file.
+// the cover profile of game check: how much of a project its Go tests
+// run, file by file. check runs the tests once, with a profile; this
+// reads it, says the per-file report for --cover and turns it into
+// go's html report for --html.
 //
-// Every file at 100% is what the bar asks; anything less is listed and
-// is the exit code.
+// Every file at 100% is what the bar asks; the floor is what fails.
 
 import (
 	"cmp"
@@ -16,10 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
-	"github.com/janearc/game/internal/repo"
-	"github.com/janearc/puzzlemouth/pzm"
 )
 
 // covered is one file's lines, or statements for Go: how many could run,
@@ -53,29 +52,6 @@ func (file covered) percent() float64 {
 // short is whether some of the file was not run.
 func (file covered) short() bool {
 	return file.ran < file.count
-}
-
-// coverVerb is game cover: Go, with no word.
-func coverVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
-	return cover(here.Dir(), call.Args(), call.On("html"), run, call.Out())
-}
-
-// cover is coverVerb in dir, running tools with by.
-func cover(dir string, args []string, html bool, by runner,
-	out io.Writer) error {
-	if word, _, said := verbWord(args); said {
-		return fmt.Errorf("cover: %q is a word; it takes none", word)
-	}
-	failed := coverGo(dir, by, out)
-	short := errors.Is(failed, errNotFull)
-	if !html || failed != nil && !short {
-		return failed
-	}
-	// the report is wanted most when a file is short.
-	if err := coverGoHTML(dir, by, out); err != nil {
-		return err
-	}
-	return failed
 }
 
 // leastRunFirst orders files by run share, least first, then by path.
@@ -115,43 +91,113 @@ func report(files []covered, out io.Writer) error {
 	return nil
 }
 
-// goProfile is where game cover keeps Go's cover profile.
-const goProfile = "bin/.cover/go.out"
+// goFolder is where check keeps its cover profiles and html report.
+const goFolder = "bin/.cover"
 
-// goHTML is where game cover --html keeps Go's html report.
-const goHTML = "bin/.cover/go.html"
+// goProfile is where check keeps Go's merged cover profile.
+const goProfile = goFolder + "/go.out"
 
-// goMeasured runs the Go tests in dir with a cover profile, by by, and
-// reads each file's statements from it. game cover reports them and game
-// check holds them to the floor.
-func goMeasured(dir string, by runner) ([]covered, error) {
-	err := os.MkdirAll(filepath.Join(dir, "bin", ".cover"), folderMode)
+// goHTML is where check --html keeps Go's html report.
+const goHTML = goFolder + "/go.html"
+
+// profileMode is the mode the merged profile is written with, defined by
+// sys/stat.h's bits: the owner reads and writes, no one else does.
+const profileMode = 0o600
+
+// makeProfileFolder makes bin and the folder the cover profiles go in,
+// without leaving dir.
+//
+// A checkout may hold bin or bin/.cover as a link out of the tree. game
+// makes the folder, clears it and reads and writes the merged profile
+// through an os.Root on dir, which refuses the link before the tests
+// run. go writes the groups' profiles and the report by path, into what
+// the root has cleared.
+func makeProfileFolder(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	err = root.MkdirAll("bin", binMode)
+	if err == nil {
+		err = root.MkdirAll(goFolder, folderMode)
+	}
+	return errors.Join(err, root.Close())
+}
+
+// profileFiles reads each file's statements from the merged profile the
+// tests in dir wrote.
+func profileFiles(dir string) ([]covered, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := by(dir, "go", "test", "-count=1",
-		"-coverprofile="+goProfile, "./..."); err != nil {
-		return nil, err
-	}
-	profile, err := os.ReadFile(filepath.Join(dir, goProfile))
-	if err != nil {
+	profile, err := root.ReadFile(goProfile)
+	if err = errors.Join(err, root.Close()); err != nil {
 		return nil, err
 	}
 	return goCovered(string(profile))
 }
 
-// coverGo measures the Go tests in dir, by by, and reports each file's
-// statements.
-func coverGo(dir string, by runner, out io.Writer) error {
-	files, err := goMeasured(dir, by)
+// mergeInto reads the profiles of the groups, relative to dir, and writes
+// them merged to goProfile. a group that passed and wrote none is named,
+// with the path it should have written.
+func mergeInto(dir string, kept []testGroup) error {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	return report(files, out)
+	return errors.Join(mergeThrough(root, dir, kept), root.Close())
 }
 
-// coverGoHTML turns the profile coverGo kept into go's html report and
-// says where it is.
+// mergeThrough is mergeInto on the root of dir.
+func mergeThrough(root *os.Root, dir string, kept []testGroup) error {
+	var profiles []string
+	for _, each := range kept {
+		profile, err := root.ReadFile(each.profile())
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("go test of the %s packages passed "+
+				"but wrote no profile at %s: %w", each.name,
+				filepath.Join(dir, each.profile()), err)
+		}
+		if err != nil {
+			return err
+		}
+		profiles = append(profiles, string(profile))
+	}
+	merged, err := mergeProfiles(profiles)
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(goProfile, []byte(merged), profileMode)
+}
+
+// mergeProfiles is the profiles as one: one mode line, then every block
+// of each in turn. profiles of different modes are refused, since their
+// counts do not add.
+func mergeProfiles(profiles []string) (string, error) {
+	var mode string
+	var blocks strings.Builder
+	for _, profile := range profiles {
+		head, rest, _ := strings.Cut(profile, "\n")
+		if !strings.HasPrefix(head, "mode:") {
+			return "", fmt.Errorf("%w: no mode line: %q",
+				errProfile, head)
+		}
+		if mode != "" && head != mode {
+			return "", fmt.Errorf("%w: modes differ: %q and %q",
+				errProfile, mode, head)
+		}
+		mode = head
+		blocks.WriteString(rest)
+		if rest != "" && !strings.HasSuffix(rest, "\n") {
+			blocks.WriteString("\n")
+		}
+	}
+	return mode + "\n" + blocks.String(), nil
+}
+
+// coverGoHTML turns the merged profile into go's html report and says
+// where it is.
 func coverGoHTML(dir string, by runner, out io.Writer) error {
 	if _, err := by(dir, "go", "tool", "cover", "-html="+goProfile,
 		"-o", goHTML); err != nil {
@@ -223,4 +269,26 @@ func goCovered(profile string) ([]covered, error) {
 		files = append(files, summed)
 	}
 	return files, nil
+}
+
+// clearProfiles removes the profile of each group, the merged one and
+// the html report from dir, so a profile read after the tests is one
+// they wrote and go writes the report into a name that is no link. a
+// file that is not there is fine.
+func clearProfiles(dir string, groups []testGroup) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	names := []string{goProfile, goHTML}
+	for _, each := range groups {
+		names = append(names, each.profile())
+	}
+	for _, name := range names {
+		err = root.Remove(name)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.Join(err, root.Close())
+		}
+	}
+	return root.Close()
 }

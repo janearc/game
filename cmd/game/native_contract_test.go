@@ -148,7 +148,6 @@ func TestVerbsRefuseAWordBeforeAnyTool(t *testing.T) {
 	}{
 		{"aslr", aslrVerb, "name go"},
 		{"leaks", leaksVerb, "name go"},
-		{"cover", coverVerb, "takes none"},
 	} {
 		err := viaPzm(t, each.name, each.do, work, blankConfig(),
 			[]string{"rust"})

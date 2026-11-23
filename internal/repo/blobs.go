@@ -2,6 +2,7 @@ package repo
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -80,10 +81,20 @@ func excluded(path string, exclude []string) bool {
 func (here Repo) Blobs(
 	rev string, exclude []string, each func(path, body string) error,
 ) error {
+	return here.BlobsExcept(rev, exclude, nil, each)
+}
+
+// BlobsExcept also leaves individual paths unread.
+func (here Repo) BlobsExcept(
+	rev string, exclude, exact []string, each func(path, body string) error,
+) error {
 	listed, err := here.entries(rev, exclude)
 	if err != nil {
 		return err
 	}
+	listed = slices.DeleteFunc(listed, func(file entry) bool {
+		return slices.Contains(exact, file.path)
+	})
 	var ask strings.Builder
 	for _, file := range listed {
 		if file.kind != "blob" {

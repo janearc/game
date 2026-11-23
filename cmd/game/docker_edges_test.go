@@ -123,3 +123,109 @@ func TestBuildDockerWritesTheSettingsItNeeds(t *testing.T) {
 		t.Error("settings that could not be written were not an error")
 	}
 }
+
+// Replacing old settings must not leave new values readable to everyone.
+func TestDockerSettingsReplacePermissiveFilePrivately(t *testing.T) {
+	work, _ := dockered(t)
+	cfg := loadedAs(t, "x", []string{"set B_KEY secret"},
+		[]string{"needs B_KEY the key"})
+	dir := work.Path("bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "x-settings.yaml")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := buildDocker(work, cfg, (&docker{exit: "0"}).start,
+		&bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("settings are not private: %o", info.Mode().Perm())
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(body), "secret") {
+		t.Fatalf("settings %q: %v", body, err)
+	}
+}
+
+// A previous link must not redirect new settings into another file.
+func TestDockerSettingsReplaceSymlinkWithoutFollowingIt(t *testing.T) {
+	work, _ := dockered(t)
+	cfg := loadedAs(t, "x", []string{"set B_KEY secret"},
+		[]string{"needs B_KEY the key"})
+	dir := work.Path("bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "keep")
+	if err := os.WriteFile(outside, []byte("untouched"),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "x-settings.yaml")
+	if err := os.Symlink(outside, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := buildDocker(work, cfg, (&docker{exit: "0"}).start,
+		&bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(outside)
+	if err != nil || string(body) != "untouched" {
+		t.Fatalf("target changed: %q, %v", body, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() ||
+		info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("settings are not a private regular file: %v, %v",
+			info, err)
+	}
+}
+
+func TestDockerSettingsRefuseOutsideBinSymlink(t *testing.T) {
+	work, _ := dockered(t)
+	cfg := loadedAs(t, "x", []string{"set B_KEY secret"},
+		[]string{"needs B_KEY the key"})
+	outside := t.TempDir()
+	if err := os.Symlink(outside, work.Path("bin")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := buildDocker(work, cfg, (&docker{exit: "0"}).start,
+		&bytes.Buffer{}); err == nil {
+		t.Fatal("accepted a bin symlink outside the checkout")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("outside directory changed: %v, %v", entries, err)
+	}
+}
+
+func TestDockerSettingsRefuseTraversalName(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "bin")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := writeSettings(root, "../outside-settings.yaml",
+		[]byte("secret")); err == nil {
+		t.Fatal("accepted a settings filename outside bin")
+	}
+	outside := filepath.Join(parent, "outside-settings.yaml")
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Fatalf("outside path was touched: %v", err)
+	}
+}

@@ -50,3 +50,21 @@ numbers:
     says: the fewest lint rules config may know before the vim syntax test is not telling anything
     kind: picked
     by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a
+
+  - name: game5-drawn-most-lines
+    value: 8
+    says: the most lines a drawn .game holds before it is split into a .game5, one line to a file
+    kind: picked
+    by: picked with the game5 reader, at 4d632a8
+
+  - name: game5-drawn-most-omits
+    value: 6
+    says: the most omit lines drawn into a .game5's omissions, each in a file of its own
+    kind: picked
+    by: picked with the game5 reader, at 4d632a8
+
+  - name: convert-drawn-most-lines
+    value: 14
+    says: the most settings a drawn .game holds before it is converted to a .game5
+    kind: picked
+    by: picked with game convert

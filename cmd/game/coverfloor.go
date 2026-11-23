@@ -1,7 +1,7 @@
 package main
 
-// the coverage floor of game check: every Go package is measured the way
-// game cover measures it, by goMeasured, and one under the floor fails.
+// the coverage floor of game check: every Go package is measured by the
+// profile the tests wrote, and one under the floor fails.
 //
 // the floor is `cover N` in the builder's config, raised by the project's
 // own `cover M`. a file the project allows, with a reason, is left out,
@@ -27,6 +27,10 @@ import (
 
 // errUnderFloor is a package below the coverage floor.
 var errUnderFloor = errors.New("cover: a package is under the floor")
+
+// errNothingMeasured is a floor set when the profile names no file.
+var errNothingMeasured = errors.New("cover: a floor is set but the tests " +
+	"measured no file")
 
 // tenths is how many steps make one whole, for one decimal place.
 const tenths = 10
@@ -121,18 +125,20 @@ func sayAllowed(out io.Writer, allowed map[string]string,
 	}
 }
 
-// coverGate holds every Go package of dir to the floor the config says.
-// with no floor it measures nothing; the allowed files are still said.
-func coverGate(dir string, cfg config.Config, by runner,
+// coverGate holds every Go package of dir, the files the tests' profile
+// has, to the floor the config says. with no floor it holds nothing; the
+// allowed files are still said.
+func coverGate(dir string, cfg config.Config, files []covered,
 	out io.Writer) error {
 	floor, allowed := cfg.CoverFloor(), cfg.CoverAllowed()
 	if count.None(floor) {
 		sayAllowed(out, allowed, nil)
 		return nil
 	}
-	files, err := goMeasured(dir, by)
-	if err != nil {
-		return err
+	if count.None(len(files)) {
+		return fmt.Errorf("%w: look at %s, which should name the "+
+			"files, and at whether go test ran any package of the "+
+			"module", errNothingMeasured, goProfile)
 	}
 	prefix := config.Module(dir) + "/"
 	measured := map[string]bool{}

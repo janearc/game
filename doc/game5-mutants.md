@@ -1,0 +1,217 @@
+# mutants: a sampled run, and reasons beside their code
+
+this is for whoever is running `game mutants --sample`, or reading what
+one printed, and wants to know what ran and why it stopped. how the
+estimate and its interval are made is in `doc/game5-sample.md`; this
+says how the run uses them.
+
+## a sampled run
+
+    game mutants --sample
+    game mutants --sample --within 2 --budget 600 --seed 7
+
+- `--sample` runs a sample, not every mutant. without it the run is
+  the census, every mutant, as it always was: the same lines, the same
+  report.
+- `--within N` stops a package when its interval is N points either
+  way. five unless said.
+- `--budget SECONDS` stops when that many seconds of mutant runs are
+  spent, over the whole run. with `--budget 0` the workers take one
+  mutant each, and none starts once the first has finished.
+- `--seed N` is the draw's seed. without it the seed is taken from the
+  clock and said: in the line on stderr that counts the mutants, and
+  in every estimate line. give it back with `--seed` to make the same run again.
+- `--whole` draws the run as one population: mutants from every package
+  in one draw, and the run stops when its own interval is within
+  `--within`. see `doc/game5-mscore.md`.
+
+these are refused, before anything is read or run, each with what to
+do instead:
+
+- `--within`, `--budget`, `--seed` or `--whole` without `--sample`:
+  they shape a sample, and there is none.
+- `--sample` with `--again`: `--again` names the mutants to run, a
+  sample draws them. run `--again` alone on the report's survivors.
+- `--sample` with `--bench`: a bench runs no mutants.
+
+`--only` narrows the mutants before the draw, as it narrows the census.
+
+## what a sampled run does
+
+the run lists every mutant and runs each package's unchanged suite as
+the census does. then, for each package with a passing suite:
+
+1. its mutants are handed to the draw with their function (the file
+   and the function's name) and their operator, the kind of change:
+   arithmetic, comparison, sign, literal, call, negate or empty.
+2. the draw gives the order to run them in, from the seed.
+3. mutants are started in that order, package after package, at the
+   workers asked.
+4. each outcome is recorded as it finishes. killed and survived count
+   in the score. a mutant that would not build, one `.mutants` lets
+   by, one that timed out and one that could not be run (broken) are
+   recorded as outside the score.
+5. after each record the package is asked whether to stop, and asked
+   again before each of its mutants is started. once it says stop, no
+   more of that package's mutants start.
+
+workers finish out of order. those already running when a package
+stops finish and are recorded. so a package's sample is a prefix of
+its order, plus at most workers less one more.
+
+the interval was measured on prefixes only; see "what it does not
+promise" in `doc/game5-sample.md`.
+
+the budget is the seconds each mutant's test run took, by the clock,
+added up across workers. it counts every mutant of the run, in every
+package. once it is spent every package still to start stops for
+`budget`, having run nothing, and its line says `no score yet`.
+
+## what it prints
+
+after the tally, one line per package, then one for the whole run:
+
+    sample: internal/sweep: 99.1% (97.8 to 99.7), 212 of 3,333 run,
+      stopped: interval, seed 7
+    sample: the run: 98.7% (97.0 to 99.5), 260 of 4,120 run,
+      stopped: interval, seed 7
+
+each is one line; they are broken here to fit. a package at the root
+of the module is named `.`.
+
+with `--whole`, a package's line says `so far; not stopped on` in place
+of its reason, unless it ran every mutant; the run's line says why the
+run stopped.
+
+the line reads as `doc/game5-sample.md` says. the whole run's line is
+made from every outcome recorded, as one population over all the
+packages' functions. it says:
+
+- `every mutant` when every package ran every mutant;
+- `budget` when any package stopped for the budget;
+- `running` when the run was interrupted before every package stopped;
+- `interval` otherwise.
+
+the tally, survivors and verdict are the census's, over the mutants
+that ran. a survivor is a survivor: it fails the run, and it wants a
+test or a line in `.mutants`, as in the census.
+
+## the report
+
+when the run ends, the report file starts with the sample lines, each
+beginning `sample:`, then has one line per mutant that ran. a run that
+was interrupted says so first, as the census does.
+
+mutants the sample did not start are not in the report. every
+survivor found is in it, so `--again` on it runs those survivors again,
+the same as for a census report.
+
+while the run goes, the report fills as each mutant finishes, as the
+census's does.
+
+the progress lines, every fifty mutants and after a quiet spell, say
+`about` how much time is left in a census. in a sample they say `at
+most`: the estimate counts every mutant as running, and a sample stops
+when its interval or its budget says.
+
+## where it is in the code
+
+`internal/mutants/run.go` has one runner for both. what decides the
+order and the stop is a `pace`: the census is every mutant in listing
+order, never stopping early; the sample is in `sampled.go`.
+
+the runner starts mutants as workers free up, asking the pace for the
+next one, and gives each outcome back to it. only a sample reads the
+clock around each mutant; the census does not.
+
+## what the pace is held to
+
+the tests draw made-up kept mutants and outcomes, and run no real go
+test. at any worker count, in any order the workers finish:
+
+- a pace that runs every mutant ends with the census's counts, in
+  every package. a sample given an interval no partial run meets is
+  one.
+- a sample hands no mutant out twice, and none after it has said stop
+  for that mutant's package, or with `--whole` for the run.
+- the census hands out every mutant once, in listing order.
+- a score filed for a package never has more run than total, a low
+  above the score or a high below it, at any point in a run.
+
+they are in `internal/mutants/pace_prop_internal_test.go`, each with a
+copy that breaks the property on purpose.
+
+## if it goes wrong
+
+- the run stops sooner than expected: read the reason on the line. a
+  `budget` there means the seconds ran out; raise `--budget` or leave
+  it off.
+- two runs with one seed differ: with more than one worker, which
+  in-flight mutants finish before a stop is down to timing. the order
+  is the same; the tail may not be. use `--workers 1` to make a run
+  again exactly.
+- a `--budget` stop is by the clock, and is not made again exactly by
+  anything.
+
+## a survivor's reason beside its code
+
+the reasons a surviving mutant is let by were one file, `.mutants` at
+the repository root, of `NAME :: WHY` lines. they can now also sit
+beside the code they are about, one file per source file:
+
+    internal/sweep/never.go
+    .game5/testing/mutants/internal/sweep/never.game
+
+the file holds the same `NAME :: WHY` lines, and `#` starts a comment.
+a NAME may leave off the source file's path, since the file's own path
+says it:
+
+    found: if never.Empty() { return false } => if never.Empty() { } :: why
+
+is the same reason as the `.mutants` line that begins
+`internal/sweep/never.go found: ...`.
+
+- both are read. `.mutants` alone works as it always did.
+- a reason given in both, or in two files, is warned about, naming both
+  files, and stands once: the first read wins, `.mutants` first, then
+  the files under `testing/mutants/` in path order.
+- a file under `testing/mutants/` whose source file is gone is warned
+  about and not read. move or remove it.
+- a line that is not `NAME :: WHY` is refused, as in `.mutants`, with
+  the file and line.
+- `.game5/testing/mutants/` is written by people and committed. it is
+  not one of the folders the results store marks out of git with a
+  `.gitignore`, and `evidence.Ignore` refuses it.
+
+warnings are printed before the tally, each beginning `warning:`. they
+do not fail the run.
+
+## a stale reason
+
+a reason under `testing/mutants/` is stale when the function it names
+has changed since the commit that last wrote its line. the run asks
+git:
+
+1. `git blame --porcelain` on the reason file gives each line's commit.
+   a line not yet committed is not checked.
+2. `git show COMMIT:SOURCE` gives the source file as it was then.
+3. the function's text then is compared with its text in the working
+   tree now. `package` stands for everything in the file that is not a
+   function.
+   a source file that was not there at that commit counts as changed.
+
+a stale reason is warned about, with the line, the function and the
+commit, and still applied. read it again; if it still holds, reword the
+line so a new commit writes it, since blame follows the text.
+
+if git cannot answer, as for a reason file not yet committed, that is
+warned about once for the file.
+
+a reason that names a change the source no longer has is reported as
+`stale:` after the run, as a `.mutants` line is. the line names the file
+the reason was read from: `.mutants`, or the file under
+`.game5/testing/mutants/`.
+
+`.mutants` is not checked for staleness; it is read as it always was.
+the check runs only when the run is given git, which `game mutants`
+does.

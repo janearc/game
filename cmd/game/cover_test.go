@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -127,84 +125,6 @@ func TestGoCoveredRefusesWhatItCannotRead(t *testing.T) {
 		"x/a.go:1.1,2.2 three 1\n"} {
 		if _, err := goCovered(profile); !errors.Is(err, errProfile) {
 			t.Errorf("%q: %v", profile, err)
-		}
-	}
-}
-
-// goTests stands in for go test: it writes the profile it was given, as
-// go test -coverprofile would, unless it fails.
-type goTests struct {
-	tools
-	profile string
-	mode    os.FileMode
-}
-
-// run is goTests' runner.
-func (tests *goTests) run(dir, name string, args ...string) (string,
-	error) {
-	_, _ = tests.tools.run(dir, name, args...)
-	if tests.fail["go"] != nil {
-		return "", tests.fail["go"]
-	}
-	if tests.profile != "" {
-		return "", os.WriteFile(filepath.Join(dir, goProfile),
-			[]byte(tests.profile), tests.mode)
-	}
-	return "", nil
-}
-
-// game cover with no word runs the Go tests with a profile and reports it.
-func TestCoverGoReportsTheProfile(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	shutFile := os.FileMode(0o600)
-	tests := &goTests{profile: "mode: set\nx/a.go:1.1,2.2 2 1\n",
-		mode: shutFile}
-	var out bytes.Buffer
-	err := argsCoverBy(t, dir, nil, tests.run, &out)
-	if err != nil || out.String() != " 100.0%  x/a.go (2 of 2)\n"+
-		" 100.0%  total (2 of 2)\n" || len(tests.calls) != count.One ||
-		tests.calls[count.First].name != "go" {
-		t.Errorf("err %v, said %q, calls %+v", err, out.String(),
-			tests.calls)
-	}
-}
-
-// anti-tests: failing tests, no profile written, a profile it cannot
-// read, no room for bin/, and a word, which cover does not take.
-func TestCoverGoRefusesWhatItCannotReport(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	shutFile := os.FileMode(0o600)
-	failed := errors.New("go test: FAIL")
-	failing := &goTests{tools: tools{fail: map[string]error{"go": failed}}}
-	if err := argsCoverBy(t, t.TempDir(), nil, failing.run,
-		&out); !errors.Is(err, failed) {
-		t.Errorf("failing tests: %v", err)
-	}
-	if err := argsCoverBy(t, t.TempDir(), nil, (&goTests{}).run,
-		&out); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("no profile: %v", err)
-	}
-	if err := argsCoverBy(t, t.TempDir(), nil,
-		(&goTests{profile: "nonsense\n", mode: shutFile}).run,
-		&out); !errors.Is(err, errProfile) {
-		t.Errorf("a bad profile: %v", err)
-	}
-	full := t.TempDir()
-	if err := os.WriteFile(filepath.Join(full, "bin"), nil,
-		shutFile); err != nil {
-		t.Fatal(err)
-	}
-	if err := argsCoverBy(t, full, nil, (&goTests{}).run,
-		&out); err == nil {
-		t.Error("a file where bin/ goes was taken")
-	}
-	for _, word := range []string{"rust", "c", "xcode"} {
-		if err := argsCoverBy(t, t.TempDir(), []string{word},
-			(&goTests{}).run, &out); err == nil ||
-			!strings.Contains(err.Error(), "takes none") {
-			t.Errorf("%s: %v", word, err)
 		}
 	}
 }

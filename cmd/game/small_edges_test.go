@@ -56,7 +56,8 @@ func TestThereLooksOnlyForPathsOnThisMachine(t *testing.T) {
 // a block with no road has no road for it, said so.
 func TestRoadForABlockWithNone(t *testing.T) {
 	t.Parallel()
-	_, err := roadFor(cleaned(t, "x", nil), cfgFor(t, "ada", "", "d.git"))
+	_, err := roadFor(cleaned(t, "x", nil), cfgFor(t, "ada", "", "d.git"),
+		consoleOf(quiet))
 	if err == nil || !strings.HasPrefix(err.Error(), "no road for x;") {
 		t.Errorf("%v", err)
 	}
@@ -99,7 +100,7 @@ func TestMemberRulesLeaveOutAGameThatDoesNotParse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		found, err := rules.Run(dir)
+		found, err := rules.Run(repoAt(dir))
 		if err != nil || len(found) != want {
 			t.Errorf("%q: found %v, want %d (%v)", game, found, want, err)
 		}

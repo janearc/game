@@ -1,5 +1,5 @@
 // game is the verbs a go project needs that go itself does not know it
-// needs: check, build, release, bounce and sweep. it runs in any
+// needs: check, build, release and sweep. it runs in any
 // shell and needs only git and go. there is no makefile, because game
 // does everything a makefile would.
 //
@@ -13,13 +13,28 @@
 // game only prints text. if it ever draws in a window, another program
 // will do the drawing.
 //
-//	game check                    gofmt -l, go vet, go test, exit code kept
+//	game check [--cover] [--html] gofmt -l -w, go vet, go test, exit code kept.
+//	                              the tests run once, with a cover profile
+//	                              when there is a cover floor or a report
+//	                              is asked for. --cover says the coverage
+//	                              file by file; --html also writes go's
+//	                              html report and says where
+//	game test [-- ARGS...]        go test ARGS in the tests lane, in this
+//	                              folder; its output and exit code are
+//	                              go test's
+//	game lane QUEUE -- COMMAND    the command in a lane of the mutants,
+//	                              tests or gpu queue, held to its end;
+//	                              its output and exit code are its own
+//	game lanes                    who has each queue's lanes, how far
+//	                              along, and who waits
 //	game mutants [--only RE] [--again FILE] [--report FILE]
 //	             [--workers N] [--timeout 20s] [--bench]
 //	                              the mutation run: every tested package's
 //	                              source changed one small thing at a
 //	                              time, its tests run against each change,
-//	                              in copies of the tree with go.work off.
+//	                              in copies of the tree with go.work off,
+//	                              what a relative replace names laid
+//	                              beside each copy as it lies on disk.
 //	                              survivors, packages that cannot be run
 //	                              and stale lines in .mutants are listed
 //	                              and are the exit code. .mutants in the
@@ -52,9 +67,11 @@
 //	game build NAME               a target the config describes: its steps
 //	                              in order, in its directory, under nice,
 //	                              the output kept in bin/NAME.log
-//	game aslr [go]                build, then check the binaries are
-//	                              position-independent; no word checks
-//	                              every Mach-O already in bin/
+//	game install [--dir DIR]      copy this game to ~/.local/bin, or the
+//	                              directory chosen by GAME_INSTALL_DIR or
+//	                              --dir
+//	game aslr go                  build, then check the binaries are
+//	                              position-independent
 //	game leaks go                 build, run under leaks, which catches
 //	                              what cgo holds
 //	game clean [--cache]          go clean, and bin/ away; --cache also
@@ -65,7 +82,12 @@
 //	game harden                   Go source and modules, held to the
 //	                              hardened default
 //	game trees                    the road and the dist for this project
+//	game ready [RC]               preview unmerged origin branches against
+//	                              the current or named local branch; --all
+//	                              includes local-only and merged branches
 //	game push                     the branch to the road, the dirty remote
+//	game pull                     fast-forward this branch from the road
+//	game merge BRANCH             merge a named local branch
 //	game stick                    claims this repository and pushes the
 //	                              claim, refusing on main or a claim
 //	                              someone else already holds
@@ -75,7 +97,10 @@
 //	game release TAG [--i-mean-it]
 //	                              runs every check, needs zero lint
 //	                              findings, then makes one flat commit
+//	                              that never has a TODO or REMAINING
+//	                              file, however named or deep
 //	game release diff TAG         what that commit would publish
+//	                              and each file it leaves out
 //	game release push TAG         pushes that commit and its tag to dist,
 //	                              the clean remote; nothing else goes there.
 //	                              the word and the tag read in either
@@ -86,10 +111,9 @@
 //	                              tmux's variables are removed, so a
 //	                              program that opens its own window
 //	                              doesn't think it is inside tmux
-//	game bounce [RANGE]           stops what is staged, or a commit or
-//	                              range, that mentions the author in
-//	                              the third person, until the author
-//	                              approves it
+//	game run NAME -- ARGS...      game's words end at the --. ARGS go,
+//	                              as typed, after the configured ones
+//	                              of the run's last step only
 //	game sweep [REV]              checks the tree at a revision (default
 //	                              HEAD) for what must not ship
 //
@@ -98,10 +122,20 @@
 // remotes and the values live only in your config. a repository never
 // holds them. in ~/.config/game/config:
 //
-//	author  Ada                         your name; bounce holds changes
-//	                                    that use it in the third person
+//	author  Ada                         your name; the sweep refuses it
+//	                                    in shipped files, and hooks get
+//	                                    it as $author
 //	words   ~/.config/game/sweep.words  the never-words, baked in by
-//	                                    cmd/never when game is built
+//	                                    game build when game is built
+//	gomaxprocs 2                        the most processors what game starts
+//	                                    may use: GOMAXPROCS is held to it
+//	                                    for game and its children; a .game
+//	                                    may not say it
+//	timeout 30m                         how long the project's tests may
+//	                                    take: go test gets -timeout=30m
+//	game 0.5.0                          the least game your config needs;
+//	                                    a .game may say it too, and the
+//	                                    .game's stands when both do
 //
 // and a block per project you build, its lines indented under it:
 //
@@ -109,6 +143,38 @@
 //		road ~/roots/game-road.git   its dirty remote: game push
 //		dist git@github.com:ada/game its clean remote: game release
 //		set CONTACT ada@example.com  a value it needs
+//
+// a block may say several road lines and several dist lines. game never
+// chooses among them and never uses them all. a verb that needs one is
+// told by GAME_ROAD (GAME_DIST for a dist): its number, counting from 1
+// in the order the block says them, or the remote as written.
+//
+// with none set, the block's default is used: road default PATH, or dist
+// default PATH, one of each at most, in your config only. without one,
+// game asks on a terminal, and otherwise refuses before it does anything.
+//
+// a stack member whose block has several is refused, default or not.
+//
+// a var line makes $NAME, or ${NAME}, for the values below it and above
+// it in the same file; so do the author, name, license and words lines.
+// $$ is a dollar. a var in .game does not reach your config, nor yours
+// the .game. a .game that uses vars should say game 0.5.0.
+//
+//	var HOMES /srv/homes                a variable
+//	project puzzlemouth
+//		road $HOMES/roots/pm-road.git   two roads and a dist
+//		road $HOMES/trees/pm
+//		dist https://example.com/pm.git
+//
+// a hook runs a command after a verb has succeeded, in the repository.
+// it is yours: a .game may not say one. game runs it with sh -c and does
+// not read its variables; sh does.
+//
+// sh is given game's environment, your vars, and author, name and verb.
+// release means a release pushed, and adds release (the tag) and dist.
+// a hook that fails is said on stderr, and the verb still succeeded.
+//
+//	hook release :: say-so "released $name $release"
 //
 // if your config has no block for a project, game can still check, build,
 // lint and sweep it, but it can't push or release it, because there is
@@ -118,6 +184,9 @@
 // and in .game, the repository's:
 //
 //	name    game                        the project, which picks its block
+//	game    0.5.0                       the least game it needs, as go.mod's
+//	                                    go line does; an older game
+//	                                    refuses every verb that reads it
 //	needs   CONTACT who to reach        a setting it needs, and why
 //	exclude spec-docs/                  left alone by the sweep; repeatable
 //	rapid   checks 1000                 under game check, the packages
@@ -163,7 +232,7 @@ func cwd() string {
 	return dir
 }
 
-// neverWords is the list of words this run sweeps. cmd/never
+// neverWords is the list of words this run sweeps. internal/never
 // includes them when game is built. tests use made-up words here.
 //
 //ninja:vow decoy a test binary bakes none in, so TestMain gives it some
@@ -178,9 +247,12 @@ type verb func(here repo.Repo, cfg config.Config, call pzm.Call) error
 
 // main is game, run in the directory it was started in.
 func main() {
-	_, args, _ := verbWord(os.Args) // the first word is game itself
-	code := runPzm(args, cwd(), config.Whose(), os.Getenv("HOME"),
-		os.Stdin, os.Stdout, os.Stderr)
+	self, args, _ := verbWord(os.Args) // the first word is game itself
+	asked := calledAs{name: self, args: args,
+		dir: cwd(), whose: config.Whose(), home: os.Getenv("HOME")}
+	code := runPzmMain(args, asked.dir, asked.whose, asked.home,
+		os.Stdout, os.Stderr)
+	asked.meant(code, os.Stderr)
 	os.Exit(code)
 }
 
@@ -198,7 +270,13 @@ const (
 func settle(cfg config.Config, word string, errs io.Writer) error {
 	for _, pair := range cfg.Env() {
 		name, value, _ := strings.Cut(pair, "=")
-		os.Setenv(name, value)
+		if err := os.Setenv(name, value); err != nil {
+			return fmt.Errorf("setting %s: %w", name, err)
+		}
+	}
+	// after the settings: a set line may not undo the limit
+	if err := holdProcs(cfg, errs); err != nil {
+		return err
 	}
 	if word != "build" && word != "run" {
 		return nil
@@ -233,15 +311,6 @@ func withoutWords(
 	return ignoringWords{do: do}.run
 }
 
-// running is do with the runner game uses for real, which is run.
-func running(
-	do func(repo.Repo, config.Config, runner, io.Writer) error,
-) func(repo.Repo, config.Config, io.Writer) error {
-	return func(here repo.Repo, cfg config.Config, out io.Writer) error {
-		return do(here, cfg, run, out)
-	}
-}
-
 // refusingWords is a verb that takes no words: any word is refused, and
 // the refusal says what the verb does.
 type refusingWords struct {
@@ -268,12 +337,12 @@ func bareVerb(
 }
 
 // mutantsVerb is game mutants: Go, by game's own mutator.
-func mutantsVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
+func mutantsVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	told, err := mutantsAsked(call)
 	if err != nil {
 		return err
 	}
-	return mutate(here, told, call)
+	return mutate(here, cfg, told, call)
 }
 
 // run execs a command in a given directory and returns err if nonzero.

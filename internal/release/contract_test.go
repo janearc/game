@@ -115,7 +115,6 @@ func (condition prepareRefusal) check(t *testing.T) {
 func TestPreparePropagatesEveryGitBoundaryFailure(t *testing.T) {
 	for _, condition := range []prepareRefusal{
 		"[ \"$1\" = status ]", "[ \"$1\" = commit-tree ]",
-		"[ \"$1\" = log ]",
 	} {
 		t.Run(string(condition), condition.check)
 	}
@@ -151,7 +150,7 @@ func (condition stackRefusal) check(t *testing.T) {
 func TestStackPropagatesGitFailuresWithoutChangingTheSource(t *testing.T) {
 	for _, condition := range []stackRefusal{
 		"[ \"$1\" = ls-files ]",
-		"[ \"$1\" = rev-parse ] && [ \"$2\" = 'refs/game/stack/a^{tree}' ]",
+		"[ \"$1\" = rev-parse ] && [ \"${3#refs/game/stack/}\" != \"$3\" ]",
 		"[ \"$1\" = read-tree ] && [ \"$2\" = --prefix=a/ ]",
 		"[ \"$1\" = hash-object ] && [ \"$2\" = -w ]",
 		"[ \"$1\" = update-index ]",
@@ -159,7 +158,6 @@ func TestStackPropagatesGitFailuresWithoutChangingTheSource(t *testing.T) {
 		"[ \"$1\" = write-tree ] && [ $# != 1 ]",
 		"[ \"$1\" = commit-tree ]",
 		"[ \"$1\" = status ]",
-		"[ \"$1\" = log ]",
 	} {
 		t.Run(string(condition), condition.check)
 	}

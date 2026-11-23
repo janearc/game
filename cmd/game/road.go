@@ -5,8 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/janearc/game/internal/config"
+	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/repo"
 )
 
@@ -18,24 +20,62 @@ func orNone(url, dotfile string) string {
 	return url
 }
 
-// pushRoad sends the branch you are on to the road, and says so first,
-// so a push is never mistaken for a release. it says the push on out.
+// pushRoad sends the branch you are on to the road. it says the push on
+// out after it succeeds, so it is never mistaken for a release.
 func pushRoad(here repo.Repo, cfg config.Config, out io.Writer) error {
-	name := cfg.Named()
-	road, err := roadFor(here, cfg)
+	con := consoleOf(out)
+	via, err := wayFor(here, cfg, con)
 	if err != nil {
 		return err
 	}
+	return pushTo(here, via, out)
+}
+
+// way is the road a verb sends to and the dist it guards, both chosen. a
+// verb that commits first resolves it first, so that a refusal or a
+// question comes before any work and each is asked at most once.
+type way struct {
+	road string
+	dist string
+}
+
+// wayFor chooses the road and then the dist, and refuses a road that is
+// also a dist.
+func wayFor(
+	here repo.Repo, cfg config.Config, con console,
+) (*way, error) {
+	road, err := roadFor(here, cfg, con)
+	if err != nil {
+		return nil, err
+	}
+	dist, err := distOf(cfg, con)
+	if err != nil {
+		return nil, err
+	}
 	mine, _ := cfg.Mine()
-	dist := mine.Dist()
-	if road == dist {
-		return fmt.Errorf(
+	if slices.Contains(mine.Dists(), road) {
+		return nil, fmt.Errorf(
 			"the road and dist for %s are the same "+
 				"remote; they never are",
-			name,
+			cfg.Named(),
 		)
 	}
-	if err := guard(here, dist, out); err != nil {
+	return &way{road: road, dist: dist}, nil
+}
+
+// distOf is the dist the project is guarded on: the one it has, the one
+// chosen among several, or none. the choice is refused, not guessed.
+func distOf(cfg config.Config, con console) (string, error) {
+	mine, _ := cfg.Mine()
+	return con.choose(several{of: distKind, project: cfg.Named(),
+		remotes: mine.Dists(), fallback: mine.DefaultDist()})
+}
+
+// pushTo is pushRoad to a road and dist already chosen, so that a verb
+// which has chosen them does not ask again.
+func pushTo(here repo.Repo, via *way, out io.Writer) error {
+	road := via.road
+	if err := guard(here, via.dist, out); err != nil {
 		return err
 	}
 	branch, err := here.Branch()
@@ -45,30 +85,41 @@ func pushRoad(here repo.Repo, cfg config.Config, out io.Writer) error {
 				"pushing to the road",
 		)
 	}
+	said, err := here.Git("push", "--porcelain", "--", road, branch)
+	if err != nil {
+		return explainRejectedPush(err, said, branch)
+	}
 	fmt.Fprintf(out, "pushed %s to the road, %s\n", branch, road)
-	_, err = here.Git("push", road, branch)
-	return err
+	return nil
 }
 
 // roadFor returns this project's road or an error explaining why.
-func roadFor(here repo.Repo, cfg config.Config) (string, error) {
+func roadFor(
+	here repo.Repo, cfg config.Config, con console,
+) (string, error) {
 	name := cfg.Named()
 	mine, held := cfg.Mine()
 	if !held {
 		return "", cfg.NoBlock()
 	}
-	if mine.Road() == "" {
+	roads := mine.Roads()
+	if count.None(len(roads)) {
 		return "", fmt.Errorf(
 			"no road for %s; its block in %s has none",
 			name,
 			cfg.Dotfile(),
 		)
 	}
-	err := there(mine.Road(), here.Dir(), name, cfg.Dotfile())
+	road, err := con.choose(several{of: roadKind, project: name,
+		remotes: roads, fallback: mine.DefaultRoad()})
 	if err != nil {
 		return "", err
 	}
-	return mine.Road(), nil
+	err = there(road, here.Dir(), name, cfg.Dotfile())
+	if err != nil {
+		return "", err
+	}
+	return road, nil
 }
 
 // there checks that a remote given as a path on this machine exists. if

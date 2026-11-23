@@ -33,6 +33,9 @@ type Mutant struct {
 	before   string
 	after    string
 	source   []byte
+	// operator is the kind of change: arithmetic, comparison, sign,
+	// literal, call, negate or empty. a sample deals by it.
+	operator string
 }
 
 // File is the file's path from the repository root.
@@ -203,15 +206,19 @@ func (walk *walker) around() ast.Node {
 	}
 }
 
-// record makes one mutant: the change is applied, the file and the
-// statement around the change are printed, and the change is undone.
-func (walk *walker) record(shown, at ast.Node, made change) {
+// record makes one mutant of that operator: the change is applied, the
+// file and the statement around the change are printed, and the change
+// is undone.
+func (walk *walker) record(shown, at ast.Node, made change,
+	operator string) {
 	before := walk.oneLine(shown)
 	made.apply()
 	line := walk.fileSet.Position(at.Pos()).Line
 	source := walk.render(walk.file)
-	walk.mutants = append(walk.mutants, NewMutant(walk.rel, walk.function,
-		line, before, walk.oneLine(shown), []byte(source)))
+	mutant := NewMutant(walk.rel, walk.function, line, before,
+		walk.oneLine(shown), []byte(source))
+	mutant.operator = operator
+	walk.mutants = append(walk.mutants, mutant)
 	made.undo()
 }
 
@@ -245,14 +252,16 @@ func (walk *walker) visit(node ast.Node) bool {
 		walk.binary(node)
 	case *ast.UnaryExpr:
 		if node.Op == token.SUB {
-			walk.record(walk.around(), node, swap[token.Token]{
-				at: &node.Op, to: token.ADD, from: token.SUB})
+			made := swap[token.Token]{at: &node.Op, to: token.ADD,
+				from: token.SUB}
+			walk.record(walk.around(), node, made, sign)
 		}
 	case *ast.AssignStmt:
 		walk.assign(node)
 	case *ast.IncDecStmt:
-		walk.record(node, node, swap[token.Token]{at: &node.Tok,
-			to: arithmeticSwap[node.Tok], from: node.Tok})
+		made := swap[token.Token]{at: &node.Tok,
+			to: arithmeticSwap[node.Tok], from: node.Tok}
+		walk.record(node, node, made, arithmetic)
 	case *ast.BasicLit:
 		walk.literal(node)
 	case *ast.CallExpr:
@@ -271,9 +280,13 @@ func (walk *walker) binary(node *ast.BinaryExpr) {
 	if swap, ok := arithmeticSwap[original]; ok {
 		swaps = []token.Token{swap}
 	}
+	kind := arithmetic
+	if _, ok := comparisonSwap[original]; ok {
+		kind = comparison
+	}
 	for _, swapped := range swaps {
 		walk.record(walk.around(), node, swap[token.Token]{
-			at: &node.Op, to: swapped, from: original})
+			at: &node.Op, to: swapped, from: original}, kind)
 	}
 }
 
@@ -284,7 +297,7 @@ func (walk *walker) assign(node *ast.AssignStmt) {
 		return
 	}
 	walk.record(node, node, swap[token.Token]{at: &node.Tok,
-		to: swapped, from: node.Tok})
+		to: swapped, from: node.Tok}, arithmetic)
 }
 
 // literal adds one to an integer, and doubles a float and adds one.
@@ -309,7 +322,7 @@ func (walk *walker) literal(node *ast.BasicLit) {
 		return
 	}
 	walk.record(walk.around(), node, swap[string]{at: &node.Value,
-		to: changed, from: original})
+		to: changed, from: original}, literal)
 }
 
 // how a literal is read and written: its base from its prefix, into
@@ -335,7 +348,7 @@ func (walk *walker) call(node *ast.CallExpr) {
 		return
 	}
 	walk.record(walk.around(), node, swap[string]{at: &selector.Sel.Name,
-		to: swapped, from: selector.Sel.Name})
+		to: swapped, from: selector.Sel.Name}, call)
 }
 
 // guard negates an if's condition, then empties its body.
@@ -347,10 +360,22 @@ func (walk *walker) guard(node *ast.IfStmt) {
 		X:  &ast.ParenExpr{X: condition},
 	}
 	walk.record(shown, node, negating{head: node, shown: shown,
-		from: condition, to: negated})
+		from: condition, to: negated}, negate)
 	walk.record(node, node, swap[[]ast.Stmt]{at: &node.Body.List,
-		from: node.Body.List})
+		from: node.Body.List}, empty)
 }
+
+// the operators, the kinds of change a mutant makes, as a sample deals
+// them: named here.
+const (
+	arithmetic = "arithmetic"
+	comparison = "comparison"
+	sign       = "sign"
+	literal    = "literal"
+	call       = "call"
+	negate     = "negate"
+	empty      = "empty"
+)
 
 // negating is the change that negates an if's condition, and keeps the
 // shown parenthesised condition saying the same.

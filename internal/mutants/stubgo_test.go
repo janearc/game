@@ -16,8 +16,9 @@ import (
 )
 
 // goStubScript is a go ahead of the real one. go list is the real one's
-// unless the test gave a listing. go test answers from the files the test
-// left. the nth run prints out.n and waits sleep.n seconds if it has
+// unless the test gave a listing; no-warm skips list -deps. go test
+// answers from the files the test left. the nth run prints out.n and
+// waits sleep.n seconds if it has
 // them. it exits with exit.n and leaves a note of where it ran. it counts
 // its runs in a file, so only one run goes at a time.
 //
@@ -36,9 +37,18 @@ import (
 // every run leaves a folder in its TMPDIR, as a test binary killed at its
 // first failure leaves its own. before it notes its TMPDIR it notes in
 // outlived every earlier run's TMPDIR that is still there.
+//
+// the run gives go a cleared environment, so the stub cannot count on the
+// test's variables. it takes its folders from the header the test writes
+// into it, unless the environment names others, and exports them to the
+// go it runs. it notes the environment it was given in env.list for a
+// list and env.n for the nth go test, and leaves a file in its GOCACHE
+// as a build would.
 const goStubScript = `#!/bin/sh
+@HEADER@
 d="$GOSTUB"
 echo "$$" >> "$d/pids"
+echo "$@" >> "$d/argv"
 depth=$(( ${GOSTUB_DEPTH:-0} + 1 ))
 if [ "$depth" -gt 5 ]; then
 	echo "go stub: it runs itself; REAL_GO is not a go" >&2
@@ -47,6 +57,8 @@ fi
 export GOSTUB_DEPTH="$depth"
 case "$1" in
 list)
+	env | sort > "$d/env.list"
+	if [ "$2" = "-deps" ] && [ -f "$d/no-warm" ]; then exit 0; fi
 	if [ -f "$d/list" ]; then cat "$d/list"; exit 0; fi
 	exec "$REAL_GO" "$@" ;;
 test)
@@ -60,6 +72,11 @@ test)
 	if [ -n "$TMPDIR" ]; then mkdir -p "$TMPDIR/left-by-a-killed-test" 2>/dev/null; fi
 	n=$(cat "$d/count" 2>/dev/null || echo 0); n=$((n+1))
 	echo "$n" > "$d/count"
+	env | sort > "$d/env.$n"
+	if [ -n "$GOCACHE" ]; then
+		mkdir -p "$GOCACHE" 2>/dev/null
+		echo built > "$GOCACHE/left-by-the-stub"
+	fi
 	{ pwd; echo "$@"; find . | sort; } > "$d/tree.$n"
 	ls -lnR . > "$d/long.$n"
 	if [ -f "$d/out.$n" ]; then cat "$d/out.$n"; fi
@@ -74,7 +91,9 @@ test)
 		exit 0
 	fi
 	if [ -f "$d/sleep.$n" ]; then exec "$GOSTUB_BIN/sleep" "$(cat "$d/sleep.$n")"; fi
-	exit "$(cat "$d/exit.$n" 2>/dev/null || echo 0)" ;;
+	code="$(cat "$d/exit.$n" 2>/dev/null || echo 0)"
+	: > "$d/finished.$n"
+	exit "$code" ;;
 esac
 exec "$REAL_GO" "$@"
 `
@@ -97,7 +116,10 @@ func stubGo(t *testing.T) goStub {
 		real = found
 	}
 	bin, notes := t.TempDir(), t.TempDir()
-	script := []byte(goStubScript)
+	header := fmt.Sprintf(": \"${GOSTUB:=%s}\" \"${GOSTUB_BIN:=%s}\" "+
+		"\"${REAL_GO:=%s}\"\nexport GOSTUB GOSTUB_BIN REAL_GO", notes, bin, real)
+	script := []byte(strings.Replace(goStubScript, "@HEADER@", header,
+		count.One))
 	if err := os.WriteFile(filepath.Join(bin, "go"), script, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +288,18 @@ func (stub goStub) tempDirs(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return strings.Fields(string(noted))
+}
+
+// argv is the words of every go the run started, one run a line, in
+// order.
+func (stub goStub) argv(t *testing.T) []string {
+	t.Helper()
+	noted, err := os.ReadFile(filepath.Join(stub.dir, "argv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.TrimSpace(string(noted))
+	return strings.Split(text, "\n")
 }
 
 // outlived is every TMPDIR a later go test found still there. A run that

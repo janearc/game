@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,10 +21,12 @@ type settling struct {
 	calls   int
 	report  mutants.Report
 	inPlace []string
+	inRun   []string
 	place   string
 }
 
-// settle notes the report and looks in the temp folder.
+// settle notes the report and looks in the temp folder, and in the
+// run's folder inside it.
 func (note *settling) settle(report mutants.Report) {
 	note.mu.Lock()
 	defer note.mu.Unlock()
@@ -32,6 +35,11 @@ func (note *settling) settle(report mutants.Report) {
 	entries, _ := os.ReadDir(note.place)
 	for _, each := range entries {
 		note.inPlace = append(note.inPlace, each.Name())
+		run := filepath.Join(note.place, each.Name())
+		inside, _ := os.ReadDir(run)
+		for _, name := range inside {
+			note.inRun = append(note.inRun, name.Name())
+		}
 	}
 }
 
@@ -177,7 +185,13 @@ func TestACancelledRunStopsTheCopyOfATreeThatWouldCopy(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled run returned %v", err)
 	}
-	if count.Positive(len(note.inPlace)) {
-		t.Errorf("a cancelled run left copies at its settling: %q", note.inPlace)
+	for _, name := range note.inRun {
+		if strings.HasPrefix(name, "worker") {
+			t.Errorf("a cancelled run left copies at its settling: %q",
+				note.inRun)
+		}
+	}
+	if len(note.inRun) == count.Nothing {
+		t.Error("the run's own folders were not there to look in")
 	}
 }

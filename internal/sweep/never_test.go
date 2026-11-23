@@ -131,3 +131,77 @@ func foundIn(t *testing.T, never sweep.Never, text string) bool {
 	got := proseKinds(t, never, text)[count.First]
 	return strings.Contains(got, neverKind)
 }
+
+// Unicode letters, digits and punctuation follow the same whole-word rules
+// for one-, two- and three-word entries.
+func TestNeverWordsInUnicodeText(t *testing.T) {
+	never := bakedFrom(t, "salt", []string{"éclair", "東京 42", "ångström βeta 7"})
+	for _, text := range []string{"ÉCLAIR!", "東京—42", "ÅNGSTRÖM_ΒETA\n7"} {
+		if !foundIn(t, never, text) {
+			t.Errorf("missed %q", text)
+		}
+	}
+	for _, text := range []string{"éclairerie", "東京43", "ångström beta 7", "東京 alone 42"} {
+		if foundIn(t, never, text) {
+			t.Errorf("unexpected hit in %q", text)
+		}
+	}
+}
+
+// One bad hash invalidates the whole list: release must not mistake a
+// partially corrupt list for complete protection.
+func TestMalformedBakedHashesInvalidateTheWholeList(t *testing.T) {
+	valid, err := sweep.Bake("salt", []string{"zorblax"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, digest, _ := strings.Cut(valid, "\n")
+	digest = strings.TrimSpace(digest)
+	for name, body := range map[string]string{
+		"invalid only":     "salt salt\nnot-a-hash\n",
+		"mixed":            valid + "broken\n",
+		"uppercase":        "salt salt\n" + strings.ToUpper(digest) + "\n",
+		"nonhex":           "salt salt\n" + strings.Repeat("z", 64) + "\n",
+		"short":            "salt salt\n" + digest[:63] + "\n",
+		"missing header":   "salty salt\n" + digest + "\n",
+		"blank line":       valid + "\n",
+		"no final newline": strings.TrimSuffix(valid, "\n"),
+		"CRLF":             strings.ReplaceAll(valid, "\n", "\r\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			never := sweep.Baked(fstest.MapFS{"never/hashes": {Data: []byte(body)}})
+			if !never.Empty() {
+				t.Errorf("%s was accepted", name)
+			}
+			if foundIn(t, never, "zorblax") {
+				t.Errorf("%s retained a partial list", name)
+			}
+		})
+	}
+	good := sweep.Baked(fstest.MapFS{"never/hashes": {Data: []byte(valid)}})
+	if good.Empty() || !foundIn(t, good, "ZORBLAX") {
+		t.Error("a valid baked list did not match")
+	}
+}
+
+func TestBakeRefusesSaltWithLineBreaks(t *testing.T) {
+	for _, salt := range []string{"one\ntwo", "one\rtwo"} {
+		if _, err := sweep.Bake(salt, []string{"zorblax"}); err == nil {
+			t.Errorf("accepted a salt with a line break")
+		}
+	}
+}
+
+// A long word grows the scan buffer. Later matches and long phrases must
+// still hash with the original salt, including an empty salt.
+func TestNeverWordsAfterBufferGrowthAndWithEmptySalt(t *testing.T) {
+	long := strings.Repeat("z", 90)
+	for _, salt := range []string{"", " salt with edges "} {
+		never := bakedFrom(t, salt, []string{"zorblax", long + " ending", long + " two three"})
+		for _, text := range []string{long + " unrelated zorblax", long + " ending", long + " two three"} {
+			if !foundIn(t, never, text) {
+				t.Errorf("salt %q missed %q", salt, text)
+			}
+		}
+	}
+}

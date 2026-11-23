@@ -24,6 +24,20 @@ func TestGitAsksTheRunnerInTheRepoDirectory(t *testing.T) {
 	}
 }
 
+// Raw is the runner's output as it came, where Git trims it: a listing
+// whose first name begins with a space keeps the space.
+func TestRawKeepsTheRunnersOutputUntrimmed(t *testing.T) {
+	t.Parallel()
+	here, runner := mocked(t)
+	listed := " notes.md\x00notes.md\x00\n"
+	runner.EXPECT().Run("/work", "", nil, []string{"ls-files", "-z"}).
+		Return(listed, nil)
+	got, err := here.Raw("ls-files", "-z")
+	if err != nil || got != listed {
+		t.Fatalf("got %q, %v; want the listing as it came", got, err)
+	}
+}
+
 func TestGitCarriesStdinAndEnvToTheRunner(t *testing.T) {
 	t.Parallel()
 	here, runner := mocked(t)

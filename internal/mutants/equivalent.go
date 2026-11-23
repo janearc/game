@@ -6,14 +6,13 @@ import (
 	"github.com/janearc/game/internal/count"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
-// equivalents reads .mutants in the root, the changes the run lets by. each
-// line is NAME :: WHY and # starts a comment. no file gives an empty list.
-func equivalents(root string) (map[string]string, error) {
-	path := filepath.Join(root, ".mutants")
+// equivalents reads a file of reasons, .mutants or one beside its code:
+// the changes the run lets by. each line is NAME :: WHY and # starts a
+// comment. no file gives an empty list.
+func equivalents(path string) (map[string]string, error) {
 	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]string{}, nil

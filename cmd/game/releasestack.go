@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/janearc/game/internal/config"
@@ -27,29 +28,50 @@ func releaseStack(
 	out io.Writer,
 	gameCommit, gameBuilt string,
 ) error {
+	if err := release.CheckGitEnvironment(); err != nil {
+		return err
+	}
 	if err := needStamp(gameCommit, gameBuilt); err != nil {
 		return err
 	}
-	name, dist, err := distFor(cfg, "nowhere for a stack to go")
+	why := "nowhere for a stack to go"
+	name, dist, err := distFor(cfg, why, consoleOf(out))
 	if err != nil {
 		return err
 	}
-	// no members is refused by release.Stack, in the same words
-	remotes, err := remotesFrom(cfg, from)
-	if err != nil {
+	// no members is refused by release.Stack, in the same words. the
+	// remotes are asked for here only to refuse early; they are read
+	// again with the includes, once the checks have passed.
+	if _, err := remotesFrom(cfg, from); err != nil {
 		return err
 	}
 	if err := refuseStuck(here, "stack"); err != nil {
 		return err
 	}
+	source, err := releaseSource(here)
+	if err != nil {
+		return err
+	}
+	opts := releaseOptions(name, dist, tag, cfg).FromCommit(source)
+	if err := belowRead(here, opts, out); err != nil {
+		return err
+	}
 	if err := releaseChecks(here, cfg, mean, run, out); err != nil {
 		return err
 	}
-	opts := releaseOptions(name, dist, tag, cfg)
+	if err := releaseStillAt(here, source); err != nil {
+		return err
+	}
 	// a stack keeps each member's licence; none is laid over it
 	by := lintOfTheAssembly{here: here, cfg: cfg, mean: mean, out: out}
 	opts = opts.Licensed("").Qualifying(by.Qualify)
-	members := stackMembers(cfg, remotes)
+	// the includes are read last, from their remotes, once the checks
+	// that need no network have passed
+	whole, remotes, err := withIncluded(here, cfg, from)
+	if err != nil {
+		return err
+	}
+	members := stackMembers(whole, remotes)
 	res, err := release.Stack(here, opts, members)
 	if err != nil {
 		return err
@@ -82,17 +104,45 @@ func (by lintOfTheAssembly) Qualify(assembled release.Stacked) error {
 }
 
 // remotesFrom is the remote of each project, from its road or from its
-// dist. Any other word for where members come from is refused.
+// dist. Any other word for where members come from is refused, and so is
+// a member whose block has several: a member has one place to come from,
+// and no variable picks it.
 func remotesFrom(
 	cfg config.Config, from string,
 ) (map[string]string, error) {
-	switch from {
-	case "road":
-		return cfg.Remotes(false), nil
-	case "dist":
-		return cfg.Remotes(true), nil
+	if from != "road" && from != "dist" {
+		return nil, fmt.Errorf("--from is road or dist, not %q", from)
 	}
-	return nil, fmt.Errorf("--from is road or dist, not %q", from)
+	all := cfg.Remotes(from == "dist")
+	one := map[string]string{}
+	for name, urls := range all {
+		if len(urls) == count.One {
+			one[name] = urls[count.First]
+		}
+	}
+	for _, member := range cfg.Stack() {
+		name := member.Name()
+		if urls := all[name]; len(urls) > count.One {
+			return nil, severalForMember(cfg, name, from, urls)
+		}
+	}
+	return one, nil
+}
+
+// severalForMember is why a member cannot be placed: its block names
+// several remotes of the kind asked for, and says them.
+func severalForMember(
+	cfg config.Config, name, from string, urls []string,
+) error {
+	var numbered []string
+	for at, url := range urls {
+		number := strconv.Itoa(count.Next(at))
+		numbered = append(numbered, number+" "+url)
+	}
+	listed := strings.Join(numbered, ", ")
+	return fmt.Errorf("stack member %s has several %ss in %s: %s; a "+
+		"member has one place to come from, so nothing here picks one "+
+		"for it, a default included", name, from, cfg.Dotfile(), listed)
 }
 
 // stackMembers is the stack's members with the remote each comes from.
@@ -151,12 +201,12 @@ func tellStacked(
 	)
 }
 
-// prefixed adds the member's directory to each allow line.
+// prefixed adds the member's directory to each allow and skip line.
 func prefixed(name string, rules []config.Rule) []config.Rule {
 	out := make([]config.Rule, count.Nothing, len(rules))
 	for _, rule := range rules {
-		if file, lints, said := verbWord(rule.Args()); said &&
-			rule.Name() == "allow" {
+		pathed := rule.Name() == "allow" || rule.Name() == "skip"
+		if file, lints, said := verbWord(rule.Args()); said && pathed {
 			under := append([]string{name + "/" + file}, lints...)
 			rule = config.Ruled(rule.Name(), under...)
 		}
@@ -198,7 +248,9 @@ func lintExported(
 	if err := export(here, commit, dir, exec.Command); err != nil {
 		return nil, err
 	}
-	return rules.Run(dir)
+	// the export is no repository, so the lint walks it; git is asked
+	// once and says so.
+	return rules.Run(repo.At(dir, repo.Exec()))
 }
 
 // placed is a path, asked whether it sits under a member's directory.

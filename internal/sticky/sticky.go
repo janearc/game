@@ -65,7 +65,7 @@ const shaAndRef = 2
 //
 // nil with no error is a road nobody holds.
 func holder(here repo.Repo, road string) (*Claim, error) {
-	heads, err := here.Git("ls-remote", "--heads", road)
+	heads, err := here.Git("ls-remote", "--heads", "--", road)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func holder(here repo.Repo, road string) (*Claim, error) {
 			continue
 		}
 		sha, ref := fields[count.First], fields[count.Next(count.First)]
-		if _, err := here.Git("fetch", "-q", road, ref); err != nil {
+		if _, err := here.Git("fetch", "-q", "--", road, ref); err != nil {
 			return nil, fmt.Errorf(
 				"%s lists %s but will not give it: %w",
 				road, ref, err,
@@ -173,7 +173,7 @@ func Stick(here repo.Repo, road, holder string) (*Claim, error) {
 func Sync(
 	here repo.Repo, road, branch string,
 ) (tip string, moved bool, err error) {
-	if _, err = here.Git("fetch", "-q", road, branch); err != nil {
+	if _, err = here.Git("fetch", "-q", "--", road, branch); err != nil {
 		return "", false, err
 	}
 	// HEAD and the road's tip, read at once: after a fast-forward the
@@ -214,7 +214,7 @@ func Sync(
 // Behind is how many commits the road has on branch that this tree does not.
 // a road without the branch gives nothing.
 func Behind(here repo.Repo, road, branch string) (int, error) {
-	heads, err := here.Git("ls-remote", "--heads", road,
+	heads, err := here.Git("ls-remote", "--heads", "--", road,
 		"refs/heads/"+branch)
 	if err != nil {
 		return count.Nothing, err
@@ -222,7 +222,7 @@ func Behind(here repo.Repo, road, branch string) (int, error) {
 	if heads == "" {
 		return count.Nothing, nil
 	}
-	if _, err := here.Git("fetch", "-q", road, branch); err != nil {
+	if _, err := here.Git("fetch", "-q", "--", road, branch); err != nil {
 		return count.Nothing, err
 	}
 	counted, err := here.Git("rev-list", "--count", "HEAD..FETCH_HEAD")

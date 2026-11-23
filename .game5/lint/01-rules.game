@@ -1,0 +1,14 @@
+# lint rules for this repository. any lint rule in a .game replaces all
+# the lint rules in your game config, so these lines copy all of them.
+# an allow line is not a rule: a .game with only allow lines keeps them.
+# the last line is the one change: README.md may run past 25 lines of
+# prose.
+width 80
+tab 2
+rows 25
+comments
+print
+exclaim
+shout
+words hyperscaler enterprise-grade blazing-fast load-bearing
+paragraph 4

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -259,21 +261,25 @@ func mutated(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-// the verb runs the tree it is given: the bench times the fixture's one
-// suite, and the run names and places its mutants and sorts them into
-// states. the held function is killed. the unheld one survives. the one
-// that will not build is said so. the tally is told once.
-func TestMutantsRunsTheTreeItIsGiven(t *testing.T) {
+// the bench times the given tree at the chosen worker count. it reports
+// neither mutant decisions nor warnings when there are no reasons files.
+func TestMutantsBenchRunsTheTreeItIsGiven(t *testing.T) {
 	t.Parallel()
-	benched, err := mutated(t, "--bench")
+	workers := int(held(t, "some-workers"))
+	benched, err := mutated(t, "--bench", "--workers", strconv.Itoa(workers))
 	if err != nil || !strings.Contains(benched, "  . ") ||
-		!strings.Contains(benched, "bench: at most about") {
+		!strings.Contains(benched, "bench: at most about") ||
+		!strings.Contains(benched, fmt.Sprintf(" at %d workers; ", workers)) ||
+		strings.Contains(benched, "mutants: ") ||
+		strings.Contains(benched, "survived ") ||
+		strings.Contains(benched, "warning:") {
 		t.Errorf("a bench of the fixture: %v\n%s", err, benched)
 	}
-	said, err := mutated(t)
-	if err == nil || !strings.Contains(err.Error(), "survived") {
-		t.Errorf("a run over a tree with a survivor: %v", err)
-	}
+}
+
+// checkCensusOutput holds the output assertions on the report's real run.
+func checkCensusOutput(t *testing.T, said string) {
+	t.Helper()
 	for _, want := range []string{"survived: tiny.go:",
 		"killed ", "would not build "} {
 		if !strings.Contains(said, want) {
@@ -282,5 +288,13 @@ func TestMutantsRunsTheTreeItIsGiven(t *testing.T) {
 	}
 	if strings.Count(said, "mutants: ") != count.One {
 		t.Errorf("the tally was told more than once:\n%s", said)
+	}
+	decided := strings.Index(said, "survived   tiny.go:")
+	tally := strings.Index(said, "mutants: ")
+	if decided < count.Nothing || tally < decided {
+		t.Errorf("a decided line comes before the tally:\n%s", said)
+	}
+	if strings.Contains(said, "bench:") {
+		t.Errorf("a run that is no bench said:\n%s", said)
 	}
 }

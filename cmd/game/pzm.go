@@ -10,6 +10,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/repo"
+	"github.com/janearc/game/internal/signature"
 	"github.com/janearc/puzzlemouth/pzm"
 	pv "github.com/janearc/puzzlemouth/verb"
 )
@@ -41,14 +42,26 @@ func switchFlag(name, help string) pzmFlag {
 	return pzmFlag{name: name, help: help, kind: pzmSwitch}
 }
 
+// fromHelp is what every --from says: its values, and its default.
+const fromHelp = "where stack members come from: dist (the default) or road"
+
 // valueFlag describes a flag that takes one word.
 func valueFlag(name, help string) pzmFlag {
 	return pzmFlag{name: name, help: help, kind: pzmValue}
 }
 
 var (
-	coverPzmFlags = []pzmFlag{
-		switchFlag("html", "write Go's html report, say where"),
+	checkPzmFlags = []pzmFlag{
+		switchFlag("cover", "say the Go coverage, file by file"),
+		switchFlag("html", "write Go's html report, say where; "+
+			"implies --cover"),
+		switchFlag("stale", "run only the packages whose tests need "+
+			"running"),
+	}
+	reachPzmFlags = []pzmFlag{
+		switchFlag("collect",
+			"run each test of the package alone; file its reach"),
+		valueFlag("workers", "tests a collection runs at once"),
 	}
 	mutantPzmFlags = []pzmFlag{
 		valueFlag("only", "a regular expression for file:function"),
@@ -57,11 +70,22 @@ var (
 		valueFlag("workers", "how many mutants run at once"),
 		valueFlag("timeout", "how long one mutant's tests may run"),
 		switchFlag("bench", "estimate the run without mutating"),
+		switchFlag("sample", "run a sample, not every mutant"),
+		valueFlag("within",
+			"stop a sample when the interval is this many points"),
+		valueFlag("budget",
+			"stop a sample when this many seconds are spent"),
+		valueFlag("seed", "the seed a sample is drawn from"),
+		switchFlag("whole",
+			"sample the run as one draw, stopped on its interval"),
 	}
 	releasePzmFlags = []pzmFlag{
 		switchFlag("i-mean-it", "release over lint findings"),
-		valueFlag("from", "where stack members come from"),
+		valueFlag("from", fromHelp),
 		switchFlag("publish", "confirm that the dist is public"),
+		switchFlag("sign",
+			"sign the tag with your own git signing key"),
+		switchFlag("pr", "push a release branch and open a GitHub PR"),
 	}
 	legacyLongFlags = map[string]bool{
 		"again": true, "bench": true, "cache": true, "count": true,
@@ -125,29 +149,34 @@ func pzmVerbs() []pzmVerb {
 func pzmBasicVerbs(facts pzmFactSet) []pzmVerb {
 	return []pzmVerb{
 		{name: "check", help: "runs gofmt, vet and tests",
-			do:    withoutWords(running(check)),
-			facts: facts.readHeavy},
+			do: checkVerb, facts: facts.writeLocal,
+			flags: checkPzmFlags},
+		{name: "test",
+			help: "runs go test in the tests lane; -- ARGS are " +
+				"go test's",
+			do: testVerb, facts: facts.readHeavy},
 		{name: "mutants", help: "runs mutation tests",
 			do: mutantsVerb, facts: facts.writeLocal,
 			flags: mutantPzmFlags},
 		{name: "build", help: "builds commands, targets or the stack",
 			do: buildVerb, facts: facts.writeLocal,
 			flags: []pzmFlag{
-				valueFlag("from",
-					"where stack members come from"),
+				valueFlag("from", fromHelp),
 				valueFlag("parallel", "members built at once"),
 				switchFlag("here",
 					"build members already in this clone"),
 			}},
+		{name: "install", help: "installs this game binary",
+			do: installVerb, facts: pv.NewFacts(
+				pv.WritesTo("the installation directory"), pv.Changes,
+				pv.ThisMachine, pv.NoOne, pv.Light),
+			flags: []pzmFlag{valueFlag("dir", "installation directory")}},
 	}
 }
 
 // pzmAuditVerbs is the commands that measure and audit Go builds.
 func pzmAuditVerbs(facts pzmFactSet) []pzmVerb {
 	return []pzmVerb{
-		{name: "cover", help: "measures Go coverage",
-			do: coverVerb, facts: facts.writeRemote,
-			flags: coverPzmFlags},
 		{name: "aslr", help: "checks binaries for PIE",
 			do: aslrVerb, facts: facts.writeRemote},
 		{name: "leaks", help: "checks Go code for leaks",
@@ -165,15 +194,18 @@ func pzmWorkVerbs(facts pzmFactSet) []pzmVerb {
 		{name: "patch", help: "lays a patch series",
 			do: patchVerb, facts: facts.writeLocal,
 			flags: []pzmFlag{
-				valueFlag("from",
-					"where stack members come from"),
+				valueFlag("from", fromHelp),
 				switchFlag("dry",
 					"say whether each patch would land"),
 			}},
-		{name: "run", help: "runs a configured target",
-			do: runVerb, facts: facts.writeRemote},
+		{name: "run",
+			help: "runs a configured run; NAME -- ARGS gives " +
+				"its last step ARGS",
+			do: runVerb, facts: facts.writeRemote,
+			flags: []pzmFlag{valueFlag("measure",
+				"write per-step timing evidence under DIR")}},
 		{name: "lint", help: "runs the configured lint rules",
-			do: lintVerb, facts: facts.readLight,
+			do: inTestsLane(lintVerb), facts: facts.readHeavy,
 			flags: []pzmFlag{
 				switchFlag("count",
 					"show tallies without findings"),
@@ -185,8 +217,42 @@ func pzmWorkVerbs(facts pzmFactSet) []pzmVerb {
 				switchFlag("cache",
 					"forget Go's build and test caches"),
 			}},
+		{name: "status",
+			help: "says which packages need testing, running none",
+			do:   withoutWords(statusVerb), facts: facts.readLight},
+		{name: "reach",
+			help: "says which tests a change reaches; " +
+				"--collect files evidence",
+			do: reachVerb, facts: facts.writeLocal,
+			flags: reachPzmFlags},
 		{name: "trees", help: "shows the road and dist",
 			do: withoutWords(trees), facts: facts.readLight},
+		{name: "ready", help: "previews unmerged origin branches against " +
+			"current or named branch",
+			do: readyVerb, facts: pv.NewFacts(pv.WritesTo("a temporary repository"),
+				pv.Changes, pv.Outside, pv.NoOne, pv.FullCPU),
+			flags: []pzmFlag{switchFlag("all", "also show local-only and merged branches")}},
+		{name: "lanes",
+			help: "shows who runs and who waits for the machine",
+			do:   withoutWords(laneBoard), facts: facts.readLight},
+		{name: "lane",
+			help: "runs a command in a lane: QUEUE -- COMMAND",
+			do:   laneVerb, facts: facts.writeRemote,
+			flags: []pzmFlag{switchFlag("priority",
+				"ask the operator to approve one priority admission")}},
+		{name: "gpu-handoff",
+			help: "hands a GPU lane to a trusted guardian; success is readiness only",
+			do:   gpuHandoffVerb, facts: facts.writeRemote,
+			flags: []pzmFlag{valueFlag("forward-fd", "pass an inherited file descriptor to the guardian")}},
+		{name: "gpu-waiters", help: "reports GPU queue waiters as JSON",
+			do: gpuWaitersVerb, facts: facts.readLight},
+		{name: "convert", help: "writes .game5 from .game",
+			do: convertVerb, facts: facts.writeLocal},
+		{name: "signature",
+			help: "counts lines by directory; --write files it",
+			do:   signatureVerb, facts: facts.writeLocal,
+			flags: []pzmFlag{switchFlag("write",
+				"also write "+signature.Analysis)}},
 		{name: "history", help: "shows the latest release and commits",
 			do: whoVerb, facts: readRemoteFacts()},
 	}
@@ -197,6 +263,23 @@ func pzmRemoteVerbs(facts pzmFactSet) []pzmVerb {
 	return []pzmVerb{
 		{name: "push", help: "pushes this branch to the road",
 			do: withoutWords(pushRoad), facts: facts.writeRemote},
+		{name: "pull", help: "fast-forwards; pull preview or pull merge the road",
+			do: pullVerb, facts: facts.writeRemote,
+			flags: []pzmFlag{
+				switchFlag("preview", "preview without changing the checkout"),
+				switchFlag("sign", "sign the resulting merge commit"),
+				valueFlag("expect", "with pull merge, require this full road commit"),
+				valueFlag("expect-head", "with pull merge, require this full local commit"),
+			}},
+		{name: "resolve", help: "prepares a conflict-resolution candidate",
+			do: resolveVerb, facts: facts.writeLocal},
+		{name: "merge", help: "merges a branch or finishes a merge",
+			do: mergeVerb, facts: facts.writeLocal,
+			flags: []pzmFlag{
+				switchFlag("sign", "sign the merge commit"),
+				switchFlag("continue", "finish a resolved merge"),
+				switchFlag("abort", "abandon the current merge"),
+			}},
 		{name: "stick", help: "claims this repository",
 			do:    bareVerb("stick", aboutStick, stick),
 			facts: facts.writeRemote},
@@ -209,14 +292,8 @@ func pzmRemoteVerbs(facts pzmFactSet) []pzmVerb {
 		{name: "release", help: "prepares, diffs or pushes a release",
 			do: releaseVerb, facts: facts.writeRemote,
 			flags: releasePzmFlags, flagsAfter: true},
-		{name: "bounce", help: "checks third-person author references",
-			do: bounceVerb, facts: facts.readLight},
 		{name: "sweep", help: "checks a tree for what must not ship",
-			do: sweepVerb, facts: facts.readLight},
-		{name: "gargle-balls-dario", help: "answers the hidden verb",
-			do: bareVerb(
-				"gargle-balls-dario", aboutGargle, gargle),
-			facts: facts.readLight},
+			do: inTestsLane(sweepVerb), facts: facts.readHeavy},
 	}
 }
 
@@ -231,7 +308,22 @@ type declaredPzmVerb struct {
 
 // run loads the repository and runs one declared command.
 func (declared declaredPzmVerb) run(call pzm.Call) error {
-	if declared.described.facts.WritesAnything() && call.DryRun() {
+	dry := declared.described.facts.WritesAnything() && call.DryRun()
+	releasing := declared.described.name == "release"
+	if dry && releasing {
+		if err := dryRefusal(call); err != nil {
+			return err
+		}
+	}
+	planning := dry && releasing && asksPush(call)
+	converting := dry && declared.described.name == "convert"
+	if dry && declared.described.name == "ready" {
+		_, err := fmt.Fprintln(call.Out(), "game ready is already a preview.\n"+
+			"Run game ready [BRANCH] to fetch origin and see unmerged branches.\n"+
+			"--dry-run does not fetch origin.")
+		return err
+	}
+	if dry && !planning && !converting {
 		_, err := fmt.Fprintf(call.Out(), "would run game %s\n",
 			declared.described.name)
 		return err
@@ -240,13 +332,37 @@ func (declared declaredPzmVerb) run(call pzm.Call) error {
 	cfg, err := config.Load(declared.invocation.whose,
 		declared.invocation.home, here.Dir())
 	if err != nil {
+		return olderThanAsked(err, declared.invocation.whose,
+			here.Dir(), gameVersion())
+	}
+	sayWarnings(cfg, os.Stderr)
+	err = needGame(cfg, gameVersion(), os.Stderr)
+	if err != nil {
 		return err
 	}
 	err = settle(cfg, declared.described.name, os.Stderr)
 	if err != nil {
 		return err
 	}
-	return declared.described.do(here, cfg, call)
+	if err := hooksKnown(cfg); err != nil {
+		return err
+	}
+	if planning {
+		return planPush(here, cfg, call)
+	}
+	if err := declared.described.do(here, cfg, call); err != nil {
+		return err
+	}
+	// Preview and abort must not run hooks that can write or push.
+	previewing := declared.described.name == "ready" ||
+		(declared.described.name == "pull" && pullPreview(call))
+	aborting := declared.described.name == "merge" && call.On("abort")
+	// a release is told by its push, which knows the tag and the dist
+	if declared.described.name != "release" && !converting && !previewing && !aborting {
+		verb := declared.described.name
+		runHooks(hooked{here: here, cfg: cfg, verb: verb}, call.Out())
+	}
+	return nil
 }
 
 // gameTool declares game and every command to pzm.
@@ -304,9 +420,43 @@ func runPzm(
 	in io.Reader,
 	out, errs io.Writer,
 ) int {
+	return runPzmUsing(args, dir, whose, home, out, errs,
+		func(tool *pzm.Tool, args []string) int {
+			return tool.RunWith(args, in, out, errs)
+		})
+}
+
+// runPzmMain starts pzm at its real edge, where it discovers the running
+// executable and the terminal before dispatching a verb.
+func runPzmMain(args []string, dir, whose, home string,
+	out, errs io.Writer) int {
+	return runPzmUsing(args, dir, whose, home, out, errs,
+		func(tool *pzm.Tool, args []string) int {
+			return tool.Run(args, out, errs)
+		})
+}
+
+// runPzmUsing shares argument handling between the real edge and tests
+// that give the invocation its own input.
+func runPzmUsing(args []string, dir, whose, home string, out, errs io.Writer,
+	run func(*pzm.Tool, []string) int) int {
 	invocation := pzmInvocation{dir: dir, whose: whose, home: home}
 	args = normalizePzmArgs(args)
-	return gameTool(invocation).RunWith(args, in, out, errs)
+	tool := gameTool(invocation)
+	if len(args) == 1 && (args[0] == "--agent-help" ||
+		args[0] == "--agent-help=true" || args[0] == "--help-claude" ||
+		args[0] == "--help-claude=true") {
+		code := run(tool, []string{"--agent-help"})
+		if code != exitOK {
+			return code
+		}
+		if _, err := fmt.Fprint(out, agentBrief); err != nil {
+			fmt.Fprintf(errs, "game: writing agent help: %v\n", err)
+			return exitUsage
+		}
+		return exitOK
+	}
+	return run(tool, args)
 }
 
 // valueOr is the flag's value, or fallback when it was not given.

@@ -13,10 +13,12 @@ package lint
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,9 +27,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/toolchain"
 )
 
@@ -47,7 +51,12 @@ func (found Finding) File() string { return found.file }
 func (found Finding) Rule() string { return found.rule }
 
 // Text is what the finding says.
-func (found Finding) Text() string { return found.text }
+func (found Finding) Text() string {
+	if found.rule == "staticcheck" {
+		return safeTerminalText(found.text)
+	}
+	return found.text
+}
 
 // Look is whether the finding is to look at rather than to fix: seen
 // rather than named, and it still fails.
@@ -102,13 +111,14 @@ func (found Finding) String() string {
 		found.file,
 		found.line,
 		found.rule,
-		found.text,
+		found.Text(),
 	)
 }
 
 // Lint is the rules as described, ready to run.
 type Lint struct {
 	width     int // nothing is no rule
+	tab       int // how wide a tab is measured; nothing is gofmt's
 	rows      int
 	paragraph int // the most lines a paragraph of prose may run to
 	comments  bool
@@ -125,6 +135,8 @@ type Lint struct {
 	history bool
 	words   *regexp.Regexp
 	allow   map[string][]string // file to the rules it is let off
+	// skip is the paths lint reads nothing under, with slashes
+	skip []string
 	// abbreviations are the capitals a project may write, beside the ones
 	// every project may.
 	abbreviations map[string]bool
@@ -166,10 +178,12 @@ func (rules *Lint) describe(rule config.Rule) error {
 		return nil
 	}
 	switch name {
-	case "width", "rows", "paragraph", "commas":
+	case "width", "tab", "rows", "paragraph", "commas":
 		return rules.numbered(name, args)
 	case "allow":
 		return rules.allowing(args)
+	case "skip":
+		return rules.skipping(args)
 	case "words":
 		return rules.banning(args)
 	case "abbreviations":
@@ -192,6 +206,8 @@ func (rules *Lint) numbered(name string, args []string) error {
 	switch name {
 	case "width":
 		rules.width = number
+	case "tab":
+		rules.tab = number
 	case "rows":
 		rules.rows = number
 	case "commas":
@@ -226,6 +242,35 @@ func (rules *Lint) allowing(args []string) error {
 		rules.allow[file] = append(rules.allow[file], name)
 	}
 	return nil
+}
+
+// skipping reads a skip: the one path lint reads nothing under.
+func (rules *Lint) skipping(args []string) error {
+	if len(args) != count.One || args[count.First] == "" {
+		return fmt.Errorf("lint skip wants one path")
+	}
+	path := filepath.ToSlash(filepath.Clean(args[count.First]))
+	rules.skip = append(rules.skip, path)
+	return nil
+}
+
+// skipped is whether a path, from the tree's root, is a skipped path or
+// under one.
+func (rules Lint) skipped(rel string) bool {
+	rel = strings.TrimPrefix(filepath.ToSlash(rel), "./")
+	return slices.ContainsFunc(rules.skip, func(path string) bool {
+		return rel == path || strings.HasPrefix(rel, path+"/")
+	})
+}
+
+// skippedFinding is whether a finding is in a skipped path. staticcheck's
+// findings are all filed under staticcheck, and say their path first.
+func (rules Lint) skippedFinding(found Finding) bool {
+	path := found.file
+	if found.rule == "staticcheck" {
+		path, _, _ = strings.Cut(found.text, ":")
+	}
+	return rules.skipped(path)
 }
 
 // banning reads the words banned from code and docs.
@@ -478,31 +523,81 @@ var allowed = map[string]bool{
 	"RECOMMENDED": true, "OPTIONAL": true,
 }
 
-// Run lints the go and markdown files git tracks, or would track, under
-// dir, or every one when dir is no repository. it adds staticcheck, drops
-// what the allowances let off and sorts by file and line.
-func (rules Lint) Run(dir string) ([]Finding, error) {
-	files, err := tracked(dir)
+// Run lints the go and markdown files git tracks, or would track, in
+// here, or every one when it is no repository. it adds staticcheck,
+// drops what the allowances let off and sorts by file and line. git is
+// asked through here, so a test gives a repository whose git is a mock.
+func (rules Lint) Run(here repo.Repo) ([]Finding, error) {
+	files, err := tracked(here)
 	if err != nil {
-		files, err = walked(dir)
+		files, err = walked(here.Dir())
 		if err != nil {
 			return nil, err
 		}
 	}
+	root, err := os.OpenRoot(here.Dir())
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var out []Finding
 	for _, rel := range files {
-		if testy(rel) && !rules.tests {
+		if testy(rel) && !rules.tests || rules.skipped(rel) {
 			continue
 		}
-		found, err := rules.file(filepath.Join(dir, rel), rel)
+		found, err := rules.file(root, here.Path(rel), rel)
 		if err != nil {
 			built := runtime.Version()
-			return nil, toolchain.Explain(dir, built, err)
+			return nil, toolchain.ExplainRoot(root, built, err)
 		}
 		out = append(out, found...)
 	}
-	out = append(out, staticcheck(dir)...)
+	hasGo, err := goProject(root, files)
+	if err != nil {
+		return nil, err
+	}
+	if hasGo {
+		out = append(out, staticcheck(here.Dir())...)
+	}
 	return rules.kept(out), nil
+}
+
+// goProject checks the listing first, then walks only if it found no Go
+// inputs. The walk catches ignored Go files that the Go tool can still use.
+func goProject(root *os.Root, files []string) (bool, error) {
+	for _, name := range files {
+		if goInput(name) {
+			return true, nil
+		}
+	}
+	found := false
+	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if path != "." && (strings.HasPrefix(name, ".") ||
+				strings.HasPrefix(name, "_") || name == "vendor" ||
+				name == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if goInput(entry.Name()) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found, err
+}
+
+// goInput is a Go source, module, or workspace file.
+func goInput(name string) bool {
+	base := filepath.Base(name)
+	return strings.HasSuffix(base, ".go") || base == "go.mod" ||
+		base == "go.work"
 }
 
 // every is the count regexp has defined as all the matches there are.
@@ -510,12 +605,12 @@ const every = -1
 
 // file lints one file by its kind, less the findings on lines that say
 // noqa; a file of no kind has no findings.
-func (rules Lint) file(path, rel string) ([]Finding, error) {
+func (rules Lint) file(root *os.Root, path, rel string) ([]Finding, error) {
 	if !strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, ".md") {
 		return nil, nil
 	}
-	src, err := os.ReadFile(path)
-	if err != nil {
+	src, present, err := readSource(root, rel)
+	if err != nil || !present {
 		return nil, err
 	}
 	if !strings.HasSuffix(rel, ".go") {
@@ -547,8 +642,8 @@ func exempt(src []byte, found []Finding) []Finding {
 	return out
 }
 
-// staticcheck runs staticcheck over the tree and keeps the finding lines.
-// a missing staticcheck is itself a finding.
+// staticcheck runs staticcheck over the tree and keeps its findings.
+// A failure to run or analyze is itself a finding.
 func staticcheck(dir string) []Finding {
 	sc := Tool("staticcheck")
 	if sc == "" {
@@ -562,26 +657,116 @@ func staticcheck(dir string) []Finding {
 	}
 	cmd := exec.Command(sc, "./...")
 	cmd.Dir = dir
-	said, _ := cmd.CombinedOutput()
+	said, err := cmd.CombinedOutput()
+	return staticcheckFindings(string(said), err)
+}
+
+// staticcheckFindings distinguishes ordinary exit-one findings from an
+// analyzer failure. Root diagnostics explain cascaded compile failures.
+func staticcheckFindings(output string, runErr error) []Finding {
+	var findings, compile, roots []string
+	unknown := false
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "-: "):
+			roots = append(roots, strings.TrimPrefix(line, "-: "))
+		case strings.HasPrefix(line, "staticcheck: "):
+			roots = append(roots, strings.TrimPrefix(line, "staticcheck: "))
+		case strings.HasPrefix(line, "error: "), strings.HasPrefix(line, "fatal: "):
+			roots = append(roots, line)
+		case finding.MatchString(line):
+			if compileDiagnostic(line) {
+				compile = append(compile, line)
+			} else {
+				findings = append(findings, line)
+			}
+		case line != "":
+			unknown = true
+		}
+	}
+	var exit *exec.ExitError
+	ordinary := errors.As(runErr, &exit) && exit.ExitCode() == 1 &&
+		len(roots) == 0 && len(compile) == 0 && !unknown && len(findings) > 0
+	failed := runErr != nil && !ordinary
 	var out []Finding
-	body := strings.TrimSpace(string(said))
-	for _, line := range strings.Split(body, "\n") {
-		if finding.MatchString(line) {
-			out = append(out, Finding{
-				file: "staticcheck",
-				rule: "staticcheck",
-				text: line,
-			})
+	add := func(text string) {
+		out = append(out, Finding{file: "staticcheck",
+			rule: "staticcheck", text: text})
+	}
+	if failed {
+		if len(roots) == 0 {
+			add("staticcheck failed; findings may be incomplete")
+		} else {
+			const maxRoots = 3
+			for _, root := range roots[:min(len(roots), maxRoots)] {
+				add("staticcheck could not analyze: " + safeDiagnostic(root))
+			}
+			if len(roots) > maxRoots {
+				add("staticcheck: additional root diagnostics omitted")
+			}
+		}
+	}
+	for _, line := range findings {
+		add(line)
+	}
+	if !failed || len(roots) == 0 {
+		for _, line := range compile {
+			add(line)
 		}
 	}
 	return out
 }
 
-// kept is the findings after removing allowed ones, sorted by file and line.
+// compileDiagnostic recognizes compiler failures, including lines without
+// staticcheck's usual compile suffix.
+func compileDiagnostic(line string) bool {
+	if strings.HasSuffix(line, "(compile)") {
+		return true
+	}
+	where := finding.FindStringIndex(line)
+	if where == nil {
+		return false
+	}
+	text := line[where[1]:]
+	for _, prefix := range []string{
+		"undefined: ", "could not import ", "cannot import ",
+		"internal error in importing ",
+	} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// safeDiagnostic bounds a root diagnostic and makes controls harmless.
+func safeDiagnostic(text string) string {
+	const maxRunes = 1024
+	runes := []rune(text)
+	if len(runes) > maxRunes {
+		runes = append(runes[:maxRunes], '…')
+	}
+	return safeTerminalText(string(runes))
+}
+
+// safeTerminalText keeps analyzer output from controlling the terminal.
+func safeTerminalText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return '�'
+		}
+		return r
+	}, text)
+}
+
+// kept is the findings after removing allowed ones and those in skipped
+// paths, sorted by file and line.
 func (rules Lint) kept(found []Finding) []Finding {
 	out := make([]Finding, count.Nothing, len(found))
 	for _, one := range found {
-		if rules.allowed(one.file, one.rule) {
+		if rules.allowed(one.file, one.rule) ||
+			rules.skippedFinding(one) {
 			continue
 		}
 		out = append(out, one)
@@ -777,7 +962,7 @@ func (rules Lint) goLines(lines []string, rel string) []Finding {
 				out = append(out, Report(rel, at, "word", word))
 			}
 		}
-		wide := width(line)
+		wide := width(line, rules.tabs())
 		if rules.tooWide(wide) &&
 			!tagged.MatchString(line) &&
 			!imported(line) &&
@@ -899,7 +1084,7 @@ func (rules Lint) docLine(rel string, at int, line string) []Finding {
 		said := strings.TrimSpace(line)
 		out = append(out, Report(rel, at, "exclamation", said))
 	}
-	wide := width(line)
+	wide := width(line, rules.tabs())
 	if rules.tooWide(wide) &&
 		!strings.HasPrefix(line, "|") &&
 		!strings.Contains(line, "](") {
@@ -1030,16 +1215,13 @@ func (rules Lint) commentParagraphs(
 	return prose.out
 }
 
-// tabStop is how far a tab reaches, defined as go prints one: eight
-// columns.
-const tabStop = 8
-
-// width is a line's width in columns, tabs counted as go prints them.
-func width(line string) int {
+// width is a line's width in columns, a tab going on to the next column
+// that is a multiple of stop, as an editor shows it.
+func width(line string, stop int) int {
 	var columns int
 	for _, char := range line {
 		if char == '\t' {
-			columns += tabStop - columns%tabStop
+			columns += stop - columns%stop
 		} else {
 			columns++
 		}
@@ -1047,18 +1229,17 @@ func width(line string) int {
 	return columns
 }
 
-// tracked lists the files git tracks or would track under dir, except
-// testdata. it errors when dir is no repository.
-func tracked(dir string) ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others",
+// tracked lists the files git tracks or would track in here, except
+// testdata. it errors when here is no repository, as git says. the
+// listing is read untrimmed: a name may begin with a space.
+func tracked(here repo.Repo) ([]string, error) {
+	listed, err := here.Raw("ls-files", "-z", "--cached", "--others",
 		"--exclude-standard")
-	cmd.Dir = dir
-	listed, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, file := range strings.Split(string(listed), "\x00") {
+	for _, file := range strings.Split(listed, "\x00") {
 		if file == "" || strings.HasPrefix(file, "testdata/") ||
 			strings.Contains(file, "/testdata/") {
 			continue

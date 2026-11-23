@@ -1,0 +1,1 @@
+bars: most > widest => most >= widest :: at most == widest the scaled mark count (n*widest + most - 1) / most is n for every n from zero to widest, the same as the unscaled n, so the output is identical at the edge.

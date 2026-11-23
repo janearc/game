@@ -55,7 +55,7 @@ func fixture(t *testing.T) (one, two repo.Repo, road string) {
 	t.Helper()
 	dir := t.TempDir()
 	road = filepath.Join(dir, "road.git")
-	git(t, dir, "init", "-q", "--bare", road)
+	git(t, dir, "init", "-q", "-b", "main", "--bare", road)
 	// the road needs one commit before it has a branch to clone: an
 	// empty bare repository has no HEAD for a clone to check out.
 	seed := filepath.Join(dir, "seed")

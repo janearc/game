@@ -48,7 +48,7 @@ func TestWhoSaysADistWithNothingOnIt(t *testing.T) {
 	tree := gitTree(t, filepath.Join(root, "own"),
 		map[string]string{"a.txt": "one\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitAt(t, root, "init", "-q", "--bare", dist)
+	gitAt(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	cfg := loadedAs(t, "x", block("x", "", dist), nil)
 	var out bytes.Buffer
 	if err := who(tree, cfg, &out); err != nil {

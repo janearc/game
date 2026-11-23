@@ -69,7 +69,9 @@ func artFor(dir, name string) ([]byte, bool) {
 
 // show writes art, ending it with a newline if it has none of its own.
 func show(out io.Writer, art []byte) {
-	out.Write(art)
+	// nothing depends on the art being shown, and paint's callers have
+	// nowhere to send a failed write
+	_, _ = out.Write(art)
 	if count.Positive(len(art)) && !bytes.HasSuffix(art, []byte("\n")) {
 		fmt.Fprintln(out)
 	}

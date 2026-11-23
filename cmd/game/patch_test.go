@@ -37,8 +37,8 @@ func TestLaidLaysTheStacksPatches(t *testing.T) {
 		openFile); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range [][]string{{"init", "-q"}, {"add", "f"},
-		{"commit", "-q", "-m", "the tag"}} {
+	for _, step := range [][]string{{"init", "-q", "-b", "main"},
+		{"add", "f"}, {"commit", "-q", "-m", "the tag"}} {
 		if out, err := exec.Command("git", append([]string{"-C", clone},
 			step...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", step, err, out)
@@ -54,7 +54,7 @@ func TestLaidLaysTheStacksPatches(t *testing.T) {
 		[]byte(body), openFile); err != nil {
 		t.Fatal(err)
 	}
-	laidCount, err := laid(root, nil)(stack.Named("member", ""), clone)
+	laidCount, err := laid(repoAt(root), nil)(stack.Named("member", ""), clone)
 	if err != nil || laidCount != count.One {
 		t.Fatalf("laid %d, %v; want the one patch", laidCount, err)
 	}
@@ -121,8 +121,8 @@ func TestLaidLaysFromANamedDirectory(t *testing.T) {
 		openFile); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range [][]string{{"init", "-q"}, {"add", "f"},
-		{"commit", "-q", "-m", "the tag"}} {
+	for _, step := range [][]string{{"init", "-q", "-b", "main"},
+		{"add", "f"}, {"commit", "-q", "-m", "the tag"}} {
 		if out, err := exec.Command("git", append([]string{"-C", clone},
 			step...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", step, err, out)
@@ -138,7 +138,7 @@ func TestLaidLaysFromANamedDirectory(t *testing.T) {
 		[]byte(body), openFile); err != nil {
 		t.Fatal(err)
 	}
-	laidCount, err := laid(root, []string{"charm/patches"})(
+	laidCount, err := laid(repoAt(root), []string{"charm/patches"})(
 		stack.Named("member", ""), clone)
 	if err != nil || laidCount != count.One {
 		t.Fatalf("laid %d, %v; want the one patch", laidCount, err)

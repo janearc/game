@@ -1,0 +1,12 @@
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/patch/paths_mock_test.go -package patch_test github.com/janearc/game/internal/patch Paths
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/lanes/system_mock_test.go -package lanes_test github.com/janearc/game/internal/lanes System
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/mutants/files_mock_test.go -package mutants_test github.com/janearc/game/internal/mutants Files
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/contain/files_mock_test.go -package contain_test github.com/janearc/game/internal/contain Files
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/release/temp_files_mock_test.go -package release_test github.com/janearc/game/internal/release TempFiles,PatchFile
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/release/runner_mock_test.go -package release_test github.com/janearc/game/internal/repo Runner
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/repo/runner_mock_test.go -package repo_test github.com/janearc/game/internal/repo Runner
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination cmd/game/runner_mock_test.go -package main github.com/janearc/game/internal/repo Runner
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -source cmd/game/github.go -destination cmd/game/github_mock_test.go -package main
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/keys/lister_mock_test.go -package keys_test github.com/janearc/game/internal/keys Lister
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/signature/runner_mock_test.go -package signature_test github.com/janearc/game/internal/repo Runner
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/reach/runner_mock_test.go -package reach_test github.com/janearc/game/internal/reach Runner

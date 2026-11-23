@@ -2,6 +2,7 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,20 @@ type Repo struct {
 // runner. Production gives it Exec().
 func At(dir string, runner Runner) Repo {
 	return Repo{dir: dir, runner: runner}
+}
+
+// In is the repository whose working tree is at dir, with git run as
+// here runs it: a clone a verb makes beside the repository it was given
+// keeps that repository's git, real or mocked. It is not Elsewhere, the
+// function: that asks whether a push leaves this machine.
+func (here Repo) In(dir string) Repo {
+	return Repo{dir: dir, runner: here.runner}
+}
+
+// Runner is what runs git here, for a verb that must start git where
+// there is no repository yet, as a clone does.
+func (here Repo) Runner() Runner {
+	return here.runner
 }
 
 // Dir is where the working tree is.
@@ -63,10 +78,16 @@ func (here Repo) GitEnvIn(
 	return here.run(stdin, env, args)
 }
 
-// run is every git call but Files. env is added after this process's
-// environment, so a name in both takes env's value. the output comes back
-// trimmed, and a refusal is an error naming the command and carrying
-// git's stderr.
+// Raw is Git without the trim, for a listing where a space may be part
+// of a name: ls-files -z lists a file named " notes.md" with its space.
+func (here Repo) Raw(args ...string) (string, error) {
+	return here.output("", nil, args)
+}
+
+// run is every git call but Raw and Blob. env is added after this
+// process's environment, so a name in both takes env's value. the output
+// comes back trimmed, and a refusal is an error naming the command and
+// carrying git's stderr.
 func (here Repo) run(stdin string, env, args []string) (string, error) {
 	out, err := here.output(stdin, env, args)
 	return strings.TrimSpace(out), err
@@ -121,6 +142,42 @@ func (here Repo) TreeWithLicense(
 	rev string, omit []string, at, from string,
 ) (string, error) {
 	body, err := os.ReadFile(from)
+	return here.treeWithLicense(rev, omit, at, from, body, err)
+}
+
+// TreeWithProjectLicense reads a regular file committed at the revision.
+func (here Repo) TreeWithProjectLicense(
+	rev string, omit []string, at, from string,
+) (string, error) {
+	if !filepath.IsLocal(from) {
+		return "", fmt.Errorf("the project licence %q must stay inside "+
+			"the repository", from)
+	}
+	path := filepath.ToSlash(filepath.Clean(from))
+	listing, err := here.Raw("ls-tree", "-z", rev, "--", ":(literal)"+path)
+	if err != nil {
+		return "", fmt.Errorf("the project licence %s: %w", path, err)
+	}
+	for _, entry := range strings.Split(listing, "\x00") {
+		meta, name, ok := strings.Cut(entry, "\t")
+		fields := strings.Fields(meta)
+		if !ok || name != path || len(fields) != 3 {
+			continue
+		}
+		if (fields[0] != "100644" && fields[0] != "100755") || fields[1] != "blob" {
+			return "", fmt.Errorf("the project licence %s is not a committed "+
+				"regular file", path)
+		}
+		body, err := here.Blob(fields[2])
+		return here.treeWithLicense(rev, omit, at, from, []byte(body), err)
+	}
+	return "", fmt.Errorf("the project licence %s is not a committed "+
+		"regular file", path)
+}
+
+// treeWithLicense adds the already-read licence to the release tree.
+func (here Repo) treeWithLicense(rev string, omit []string,
+	at, from string, body []byte, err error) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the licence at %s: %w", from, err)
 	}
@@ -178,9 +235,13 @@ func (here Repo) Scratch(rev string, omit []string) (*Scratch, error) {
 	if err != nil {
 		return nil, err
 	}
-	index.Close()
+	if err := index.Close(); err != nil {
+		return nil, errors.Join(err, os.Remove(index.Name()))
+	}
 	// git makes the index itself; the name is what is kept
-	os.Remove(index.Name())
+	if err := os.Remove(index.Name()); err != nil {
+		return nil, err
+	}
 	scratch := Scratch{
 		file: index.Name(),
 		env:  []string{"GIT_INDEX_FILE=" + index.Name()},
@@ -221,7 +282,7 @@ func (here Repo) indexed(
 
 // RemoteMain is the commit a remote's main is at. returns empty if none.
 func (here Repo) RemoteMain(remote string) (string, error) {
-	out, err := here.Git("ls-remote", remote, "refs/heads/main")
+	out, err := here.Git("ls-remote", "--", remote, "refs/heads/main")
 	if err != nil {
 		return "", err
 	}
@@ -230,6 +291,59 @@ func (here Repo) RemoteMain(remote string) (string, error) {
 	}
 	commit, _, _ := strings.Cut(out, "\t")
 	return commit, nil
+}
+
+// DistRefs are the refs of a remote a push is about: where its main is,
+// and where the tag and the branch are. each is empty when the remote has
+// no such ref, or none was asked.
+type DistRefs struct {
+	main, tag, branch string
+}
+
+// Main is the commit the remote's main is at, or empty.
+func (refs *DistRefs) Main() string { return refs.main }
+
+// Tag is the commit the tag is at on the remote, or empty. An annotated
+// tag is read through to its commit, so a tag game made for a commit
+// reads as that commit.
+func (refs *DistRefs) Tag() string { return refs.tag }
+
+// Branch is the commit the branch is at on the remote, or empty.
+func (refs *DistRefs) Branch() string { return refs.branch }
+
+// RemoteRefs reads a remote's main, the tag and the branch in one contact.
+// an empty tag or branch is not asked for.
+func (here Repo) RemoteRefs(remote, tag, branch string) (*DistRefs, error) {
+	words := []string{"ls-remote", "--", remote, "refs/heads/main"}
+	if tag != "" {
+		words = append(words, "refs/tags/"+tag, "refs/tags/"+tag+"^{}")
+	}
+	if branch != "" {
+		words = append(words, "refs/heads/"+branch)
+	}
+	out, err := here.Git(words...)
+	if err != nil {
+		return nil, err
+	}
+	refs := new(DistRefs)
+	peeled := ""
+	for _, row := range strings.Split(out, "\n") {
+		commit, name, _ := strings.Cut(row, "\t")
+		switch {
+		case name == "refs/heads/main":
+			refs.main = commit
+		case tag != "" && name == "refs/tags/"+tag+"^{}":
+			peeled = commit
+		case tag != "" && name == "refs/tags/"+tag:
+			refs.tag = commit
+		case branch != "" && name == "refs/heads/"+branch:
+			refs.branch = commit
+		}
+	}
+	if peeled != "" {
+		refs.tag = peeled
+	}
+	return refs, nil
 }
 
 // Show is a file's content at a revision.

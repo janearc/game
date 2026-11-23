@@ -1,0 +1,13 @@
+# what a run in its lane has said, how long it has run, and the time
+# game lanes gives it left. "mutants TOTAL DONE BOUND" is its estimate
+# and how many it has finished; "took SPAN" is its tree's last run;
+# "nothing" is a run that has said nothing. picked by game's lanes
+# tests, 2026-11-06.
+mutants 4 1 1h | 10m | about 30m left
+mutants 5 0 1h | 10m | about 50m left
+mutants 5 0 1m | 10m | under a minute left
+mutants 3 3 1h | 1m | about 59m left
+took 1h | 10m | about 50m left
+took 1m | 10m | under a minute left
+nothing | 10m | no estimate yet
+mutants 6 2 1h | 10m | about 20m left

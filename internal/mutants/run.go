@@ -3,22 +3,28 @@ package mutants
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/janearc/game/internal/contain"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/procgroup"
+	"github.com/janearc/game/internal/repo"
+	"github.com/janearc/game/internal/sample"
 	"github.com/janearc/game/internal/toolchain"
 )
 
@@ -58,10 +64,35 @@ type Options struct {
 	// recorded gets every mutant's report line as it finishes, whatever
 	// its state, if it is set.
 	recorded func(string)
+	// estimated gets how many mutants will run and the longest the run
+	// should take, once the suites are timed, if it is set.
+	estimated func(int, time.Duration)
+	// housed gets the run's own folder once it is made, if it is set.
+	housed func(string)
 	// place is the folder the copies of the tree are made in if it is set.
 	// The caller chooses it. Where the copies are can decide whether the
 	// tests pass in them.
 	place string
+	// world is what every go command of the run is given as its
+	// environment. Run makes it and sets it on its own copy of the
+	// options.
+	world *contain.World
+	// procs is the `GOMAXPROCS` every worker is given, empty for none.
+	procs string
+	// sampled, when set, runs a sample drawn from seed, each package
+	// stopping as budget says, not every mutant.
+	sampled bool
+	seed    uint64
+	budget  sample.Budget
+	// whole, with sampled, draws the whole run as one population and
+	// stops it on the run's interval, not each package's.
+	whole bool
+	// git, when set, is how the run asks git whether a reason beside its
+	// code is stale.
+	git repo.Runner
+	// letBy is the reasons .mutants gives, by name. Run reads them and
+	// sets them on its own copy, so a sample counts them outside.
+	letBy map[string]string
 }
 
 // Ask is a run of that many workers, each mutant's tests given that
@@ -70,9 +101,49 @@ func Ask(workers int, timeout time.Duration) Options {
 	return Options{workers: workers, timeout: timeout}
 }
 
+// Holding is the options giving every worker this `GOMAXPROCS`.
+func (asked Options) Holding(procs string) Options {
+	asked.procs = procs
+	return asked
+}
+
 // OnlyWhere is the options mutating only where file:function matches.
 func (asked Options) OnlyWhere(only *regexp.Regexp) Options {
 	asked.only = only
+	return asked
+}
+
+// Sampling is the options running a sample drawn from seed, each
+// package stopping once its interval is within that many points either
+// way. doc/game5-mutants.md says how.
+func (asked Options) Sampling(seed uint64, within float64) Options {
+	asked.sampled, asked.seed = true, seed
+	asked.budget.HalfWidth = within
+	return asked
+}
+
+// Whole is the options drawing a sample's mutants from every package in
+// one draw, and stopping the run when its own interval is within what
+// Sampling asked. Without Sampling it changes nothing.
+func (asked Options) Whole() Options {
+	asked.whole = true
+	return asked
+}
+
+// Blaming is the options asking git, through runner, whether each
+// reason beside its code is stale. Without it no reason is checked.
+func (asked Options) Blaming(git repo.Runner) Options {
+	asked.git = git
+	return asked
+}
+
+// Spending is the options stopping a sample once that much of mutant
+// runs is spent. The sample reads a budget of nothing as no limit, so
+// nothing is given as the least time there is: it stops at the first
+// check.
+func (asked Options) Spending(budget time.Duration) Options {
+	least := math.SmallestNonzeroFloat64
+	asked.budget.Seconds = max(budget.Seconds(), least)
 	return asked
 }
 
@@ -141,6 +212,38 @@ func (asked Options) Recording(recorded func(string)) Options {
 	return asked
 }
 
+// Estimating is the options giving estimated how many mutants will run
+// and the longest the run should take. It is given them once, when the
+// unchanged suites are timed, and not at all when no mutant will run.
+func (asked Options) Estimating(estimated func(int, time.Duration)) Options {
+	asked.estimated = estimated
+	return asked
+}
+
+// Housing is the options giving housed the run's own folder, the one
+// that holds its copies of the tree, its home and its cache, as soon as
+// it is made. A run that dies outright leaves it, and whoever was told
+// where it is can clear it.
+func (asked Options) Housing(housed func(string)) Options {
+	asked.housed = housed
+	return asked
+}
+
+// house gives whoever asked the run's own folder, if anyone did.
+func (asked Options) house(dir string) {
+	if asked.housed != nil {
+		asked.housed(dir)
+	}
+}
+
+// estimate gives whoever asked the run's mutants and its bound, if
+// anyone did.
+func (asked Options) estimate(total int, bound time.Duration) {
+	if asked.estimated != nil {
+		asked.estimated(total, bound)
+	}
+}
+
 // settle hands the report to whoever asked to see it settled, if anyone
 // did.
 func (asked Options) settle(found Report) {
@@ -172,6 +275,12 @@ func (asked Options) String() string {
 	}
 	if asked.bench {
 		said += ", a bench"
+	}
+	if asked.sampled {
+		said += fmt.Sprintf(", a sample from seed %d", asked.seed)
+	}
+	if asked.sampled && asked.whole {
+		said += ", the whole run as one draw"
 	}
 	return said
 }
@@ -254,9 +363,21 @@ type Report struct {
 	broken []string
 	// stale is the names in .mutants the source no longer has.
 	stale []string
+	// staleIn is the file each stale name was read from. a name it
+	// does not have is from .mutants.
+	staleIn map[string]string
 	// suites is each sound package's unchanged suite, timed, with the
 	// count of its mutants.
 	suites []Suite
+	// sample is a sampled run's estimate lines: one per package, then
+	// the whole run. a census has none.
+	sample []string
+	// scores is each package's score: every package of a sample, and
+	// each of a census.
+	scores []Score
+	// warnings is what reading the reasons had to say: a reason given
+	// twice, a file whose source is gone, a stale reason. none fails.
+	warnings []string
 }
 
 // NewReport is a report of these outcomes, the packages with source and
@@ -281,8 +402,26 @@ func (found Report) Broken() []string { return found.broken }
 // Stale is the names in .mutants the source no longer has.
 func (found Report) Stale() []string { return found.stale }
 
+// StaleIn is the file a stale name was read from: .mutants, or the
+// file beside the code it is about.
+func (found Report) StaleIn(name string) string {
+	if file := found.staleIn[name]; file != "" {
+		return file
+	}
+	return rootFile
+}
+
 // Suites is each sound package's unchanged suite, timed.
 func (found Report) Suites() []Suite { return found.suites }
+
+// Warnings is what reading the reasons had to say, none of which fails
+// the run: a reason given twice, a file whose source is gone, a stale
+// reason.
+func (found Report) Warnings() []string { return found.warnings }
+
+// Sample is a sampled run's estimate lines, each beginning "sample:":
+// one per package, then one for the whole run. A census has none.
+func (found Report) Sample() []string { return found.sample }
 
 // Estimate is the longest the run should take with that many workers. it
 // counts every mutant as running its package's whole unchanged suite. a
@@ -432,23 +571,38 @@ func tellPlanned(opts Options, all []work) {
 var noDuration time.Duration
 
 // Run is the mutation run over the tree at root. each mutant the options
-// want runs against its package's tests. survivors that .mutants names
-// are marked equivalent, and names it has that the source does not are
-// stale.
+// want runs against its package's tests. survivors that .mutants or a
+// file beside their code names are marked equivalent, and names they
+// have that the source does not are stale.
 func Run(ctx context.Context, root string, opts Options) (*Report, error) {
 	if opts.now == nil || opts.files == nil || opts.quietFor <= noDuration {
 		return nil, errors.New("a run needs Nowed, QuietAfter " +
 			"and Writing: the caller owns the clock and the disk")
 	}
-	root, err := filepath.EvalSymlinks(root)
+	// the root is made absolute so that what lies beside it is measured
+	// from one place
+	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
-	equivalents, err := equivalents(root)
+	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
 	}
-	pkgs, broken, err := packages(root)
+	read, err := readReasons(root, opts.git)
+	if err != nil {
+		return nil, err
+	}
+	equivalents, warnings := read.letBy, read.warnings
+	opts, err = openWorld(opts)
+	if err != nil {
+		unmade := NewReport(nil, nil, []string{err.Error()}, nil, nil)
+		return &unmade, nil
+	}
+	// the run's folder goes when Run returns, after the report has been
+	// handed over, and with it the home, the cache and the copies
+	defer opts.world.Remove()
+	pkgs, broken, err := packages(root, opts.world)
 	if err != nil {
 		return nil, err
 	}
@@ -456,30 +610,37 @@ func Run(ctx context.Context, root string, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	opts.letBy = equivalents
 	report := NewReport(nil, untested, broken, nil, nil)
+	report.warnings = warnings
 	tellPlanned(opts, all)
 	done := runAll(ctx, root, all, opts)
-	// the copies go when Run returns, after the report has been handed over
-	defer os.RemoveAll(done.temp)
 	report.outcomes, report.suites = done.outcomes, done.suites
+	report.sample, report.scores = done.sample, done.scores
 	report.broken = append(report.broken, done.broken...)
 	if done.refused != nil {
 		return &report, done.refused
 	}
-	for at := range report.outcomes {
-		made := &report.outcomes[at]
-		if made.state == "survived" &&
-			equivalents[made.mutant.Name()] != "" {
-			made.state = "equivalent"
-		}
-	}
+	markEquivalent(report.outcomes, equivalents)
 	if opts.only == nil && opts.again == nil {
 		report.stale = stale(equivalents, all)
+		report.staleIn = read.from
 	}
 	if !opts.bench {
 		opts.settle(report)
 	}
 	return &report, ctx.Err()
+}
+
+// markEquivalent marks the survivors that .mutants names.
+func markEquivalent(outcomes []Outcome, equivalents map[string]string) {
+	for at := range outcomes {
+		made := &outcomes[at]
+		if made.state == "survived" &&
+			equivalents[made.mutant.Name()] != "" {
+			made.state = "equivalent"
+		}
+	}
 }
 
 // stale finds names in equivalents not used by any mutant.
@@ -555,7 +716,8 @@ func (found *finding) visit(path string, entry fs.DirEntry, err error) error {
 
 // packages finds every module under root and asks go for the packages in
 // each. whatever go cannot list is returned as broken, with what go said.
-func packages(root string) ([]pkg, []string, error) {
+func packages(root string, world *contain.World) ([]pkg, []string, error) {
+	env := world.Env(world.Tmp())
 	found, err := modules(root)
 	if err != nil {
 		return nil, nil, err
@@ -563,7 +725,7 @@ func packages(root string) ([]pkg, []string, error) {
 	var pkgs []pkg
 	var broken []string
 	for _, module := range found {
-		listed, said := list(root, module)
+		listed, said := list(root, module, env)
 		pkgs = append(pkgs, listed...)
 		broken = append(broken, said...)
 	}
@@ -596,12 +758,12 @@ type listed struct {
 // field is one of the line's fields by its place.
 func (line listed) field(at int) string { return line.fields[at] }
 
-// list finds packages in a module, without the workspace. broken lines
-// are modules go cannot list or packages with errors.
-func list(root, module string) (pkgs []pkg, broken []string) {
+// list finds packages in a module, without the workspace, in the run's
+// world. broken lines are modules go cannot list or packages with errors.
+func list(root, module string, env []string) (pkgs []pkg, broken []string) {
 	cmd := exec.Command("go", "list", "-e", "-f", listFormat, "./...")
 	cmd.Dir = filepath.Join(root, module)
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -712,32 +874,244 @@ func (copy copying) visit(path string, entry fs.DirEntry, err error) error {
 	return os.WriteFile(to, content, perm)
 }
 
-// copyTrees makes one tree per worker in a temp dir. caller removes it.
-func copyTrees(ctx context.Context, root string, workers int,
-	place string) (string, []string, error) {
-	// the place is made if it was told and is not there
-	if place != "" {
-		if err := os.MkdirAll(place, folderMode); err != nil {
-			return "", nil, err
+// openWorld is the options with the run's folder made, in the place they
+// name, and the environment the run's go commands are given. The
+// caller's go is asked where its modules are. A variable the caller left
+// unset has a default, and the workers need the path.
+//
+// The run says what its workers can reach as its first words.
+func openWorld(opts Options) (Options, error) {
+	caller := os.Environ()
+	where, err := contain.Locate(caller)
+	if err != nil {
+		return opts, fmt.Errorf("finding the module cache: %w", err)
+	}
+	disk := contain.Disk()
+	opts.world, err = contain.Make(disk, opts.place, caller, where)
+	if err != nil {
+		return opts, fmt.Errorf("making the run's folders: %w", err)
+	}
+	opts.world.Hold(opts.procs)
+	opts.house(opts.world.Dir())
+	tellWorld(opts)
+	return opts, nil
+}
+
+// tellWorld says what the workers can reach.
+func tellWorld(opts Options) {
+	held := ""
+	if opts.procs != "" {
+		held = "; GOMAXPROCS is " + opts.procs
+	}
+	opts.say(
+		"environment: cleared, the workers keep PATH and go's own "+
+			"module paths, fetch settings and toolchain; "+
+			"HOME is %s, TMPDIR is a folder of each go test's own "+
+			"inside %s, GOCACHE is %s; all go with the run%s",
+		opts.world.Home(), opts.world.Dir(), opts.world.Cache(), held,
+	)
+}
+
+// beside is the directories outside root that the modules' go.mod files
+// replace a module with by a relative path, as a stack's members name
+// each other: ../puzzlemouth. a worker's tree needs them where go looks.
+//
+// one that holds the whole tree is refused rather than copied, and so is
+// one whose directory is not there. env is the environment go mod edit is
+// run in.
+func beside(root string, modules, env []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, module := range modules {
+		dir := filepath.Join(root, module)
+		replaced, err := replaces(dir, env)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", module, err)
+		}
+		for _, path := range replaced {
+			at := filepath.Join(dir, path)
+			here := within(root, at)
+			if filepath.IsAbs(path) || here || seen[at] {
+				continue
+			}
+			if err := copyable(real, at); err != nil {
+				return nil, fmt.Errorf("%s: go.mod replaces a "+
+					"module with %s, %w", module, path, err)
+			}
+			seen[at] = true
+			out = append(out, at)
 		}
 	}
-	temp, err := os.MkdirTemp(place, "game-mutants-")
+	return out, nil
+}
+
+// copyable is why the directory at, which a go.mod replaces a module
+// with, cannot be copied beside the tree at real, or nil. a link is
+// followed first, as the copy follows it, so one that leads to the tree
+// or above it is refused as the tree itself is.
+func copyable(real, at string) error {
+	led, err := filepath.EvalSymlinks(at)
 	if err != nil {
-		return "", nil, err
+		return fmt.Errorf("which is not there: %v", err)
+	}
+	if within(led, real) {
+		return errors.New("which holds the tree")
+	}
+	return nil
+}
+
+// replaces is the directories a module's go.mod replaces modules with, as
+// go mod edit reads it, in the environment given.
+func replaces(dir string, env []string) ([]string, error) {
+	cmd := exec.Command("go", "mod", "edit", "-json")
+	cmd.Dir = dir
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		said := err.Error()
+		if errors.As(err, &exit) {
+			said = firstLine(exit.Stderr, err)
+		}
+		return nil, errors.New("go mod edit: " + said)
+	}
+	var mod struct {
+		Replace []struct {
+			New struct{ Path, Version string }
+		}
+	}
+	if err := json.Unmarshal(out, &mod); err != nil {
+		return nil, fmt.Errorf("go mod edit: %w", err)
+	}
+	var dirs []string
+	for _, each := range mod.Replace {
+		// a replacement with a version is a module, not a directory
+		if each.New.Version == "" {
+			dirs = append(dirs, each.New.Path)
+		}
+	}
+	return dirs, nil
+}
+
+// within is whether path is dir or under it. both are absolute and clean.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// laid is a directory to copy into each worker's folder: where its links
+// lead, and where it lies from the nearest folder holding all of them.
+type laid struct {
+	from, rel string
+}
+
+// layout is root first and then each directory beside it, each with
+// where it is copied from and to. The nearest folder holding root and
+// everything beside it is where the layout is measured from.
+func layout(root string, outside []string) ([]laid, error) {
+	common := root
+	for _, dir := range outside {
+		for !within(common, dir) {
+			common = filepath.Dir(common)
+		}
+	}
+	var out []laid
+	for _, dir := range append([]string{root}, outside...) {
+		from, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return nil, err
+		}
+		// the common folder holds the directory, so there is a way
+		// from one to the other
+		rel, _ := filepath.Rel(common, dir)
+		out = append(out, laid{from: from, rel: rel})
+	}
+	return out, nil
+}
+
+// workerOf is the folder of the nth worker's copies in the run's folder.
+func workerOf(temp string, nth int) string {
+	return filepath.Join(temp, fmt.Sprintf("worker%d", nth))
+}
+
+// copyTrees makes one tree per worker in the run's folder, with each
+// directory in outside laid beside it as it lies beside root, so a
+// relative replace finds it. The trees returned are root's copies. The
+// run removes the folder.
+//
+// A copy that fails takes the workers made so far with it, so a report
+// is not settled beside half a copy.
+func copyTrees(ctx context.Context, root string, outside []string,
+	workers int, temp string) ([]string, error) {
+	lay, err := layout(root, outside)
+	if err != nil {
+		return nil, err
 	}
 	trees := make([]string, max(count.One, workers))
 	for i := range trees {
-		trees[i] = filepath.Join(temp, fmt.Sprintf("worker%d", i))
-		err := copyTree(ctx, root, trees[i])
+		worker := workerOf(temp, i)
+		trees[i] = filepath.Join(worker, lay[count.First].rel)
+		err := copyWorker(ctx, worker, lay)
 		if err == nil {
 			err = os.MkdirAll(scratchOf(trees[i]), folderMode)
 		}
 		if err != nil {
-			os.RemoveAll(temp)
-			return "", nil, err
+			cleanup := removeCopies(trees[:i+count.One], os.RemoveAll)
+			for made := range trees[:i+count.One] {
+				worker := workerOf(temp, made)
+				if gone := os.RemoveAll(worker); gone != nil {
+					cleanup = errors.Join(cleanup,
+						fmt.Errorf("remove %s: %w", worker, gone))
+				}
+			}
+			if cleanup != nil {
+				return nil, errors.Join(err, copyCleanupFailure{cleanup})
+			}
+			return nil, err
 		}
 	}
-	return temp, trees, nil
+	return trees, nil
+}
+
+// copyCleanupFailure keeps cleanup trouble distinguishable on cancellation.
+type copyCleanupFailure struct{ err error }
+
+// Error describes the cleanup failure.
+func (failed copyCleanupFailure) Error() string { return failed.err.Error() }
+
+// Unwrap gives the underlying cleanup failure.
+func (failed copyCleanupFailure) Unwrap() error { return failed.err }
+
+// removeCopies removes every partial tree and its scratch, reporting any
+// that remain rather than hiding cleanup failures behind the copy error.
+func removeCopies(trees []string, remove func(string) error) error {
+	var trouble error
+	for _, tree := range trees {
+		for _, path := range []string{tree, scratchOf(tree)} {
+			if err := remove(path); err != nil {
+				trouble = errors.Join(trouble,
+					fmt.Errorf("remove %s: %w", path, err))
+			}
+		}
+	}
+	return trouble
+}
+
+// copyWorker copies each directory of the layout into the worker's
+// folder.
+func copyWorker(ctx context.Context, worker string, lay []laid) error {
+	for _, each := range lay {
+		err := copyTree(ctx, each.from, filepath.Join(worker, each.rel))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // scratchOf is the worker's temp folder: a folder beside its tree, inside
@@ -751,16 +1125,15 @@ func scratchOf(tree string) string {
 }
 
 // ran is what runAll made of the mutants. It holds their outcomes and
-// the packages that could not be run. It holds the suites too. temp is
-// the folder holding the copies of the tree, which the caller removes.
-// It is empty when there are none.
+// the packages that could not be run. It holds the suites too.
 //
 // refused is why the run did not go on to the mutants, when it did not.
 type ran struct {
 	outcomes []Outcome
 	broken   []string
 	suites   []Suite
-	temp     string
+	sample   []string
+	scores   []Score
 	refused  error
 }
 
@@ -832,12 +1205,20 @@ func runAll(
 	all []work,
 	opts Options,
 ) ran {
-	temp, trees, err := copyTrees(ctx, root, opts.workers, opts.place)
-	if err != nil && ctx.Err() != nil {
-		if opts.bench {
-			return ran{}
+	var modules []string
+	for _, job := range all {
+		if !slices.Contains(modules, job.in.module) {
+			modules = append(modules, job.in.module)
 		}
-		return ran{outcomes: unreached(all)}
+	}
+	outside, err := beside(root, modules, opts.world.Env(opts.world.Tmp()))
+	if err != nil {
+		return ran{broken: []string{"copying the tree: " + err.Error()}}
+	}
+	trees, err := copyTrees(ctx, root, outside, opts.workers,
+		opts.world.Dir())
+	if err != nil && ctx.Err() != nil {
+		return stoppedCopies(all, opts.bench, err)
 	}
 	if err != nil {
 		return ran{broken: []string{"copying the tree: " + err.Error()}}
@@ -852,30 +1233,42 @@ func runAll(
 			len(kept),
 			len(trees),
 		)
+		opts.estimate(len(kept), bound)
 	}
 	if opts.bench {
-		return ran{broken: broken, suites: suites, temp: temp}
+		return ran{broken: broken, suites: suites}
 	}
 	if refused := tooShort(suites, opts.timeout); refused != nil {
-		return ran{broken: broken, suites: suites, temp: temp,
-			refused: refused}
+		return ran{broken: broken, suites: suites, refused: refused}
 	}
-	return ran{
-		outcomes: runKept(ctx, trees, kept, rest, opts),
-		broken:   broken,
-		suites:   suites,
-		temp:     temp,
-	}
+	made := runKept(ctx, trees, kept, rest, opts)
+	made.broken, made.suites = broken, suites
+	return made
 }
 
-// runKept runs the kept mutants over the trees and returns every outcome in
-// order. mutants never reached are marked stopped.
+// stoppedCopies preserves cleanup failures when cancellation stops copying.
+func stoppedCopies(all []work, bench bool, err error) ran {
+	var stopped ran
+	if !bench {
+		stopped.outcomes = unreached(all)
+	}
+	var cleanup copyCleanupFailure
+	if errors.As(err, &cleanup) {
+		stopped.broken = []string{"cleaning copied trees: " + cleanup.Error()}
+	}
+	return stopped
+}
+
+// runKept runs the kept mutants over the trees, in the order the pace
+// gives and until it stops, and returns every outcome in listing order
+// with its estimate lines and scores. mutants never reached are marked
+// stopped; a sample leaves out those it never started.
 func runKept(
 	ctx context.Context,
 	trees []string,
 	kept, rest []work,
 	opts Options,
-) []Outcome {
+) ran {
 	outcomes := make([]Outcome, len(kept), len(kept)+len(rest))
 	for i, job := range kept {
 		outcomes[i] = NewOutcome(job.mutant, "stopped", "")
@@ -884,29 +1277,56 @@ func runKept(
 		unreached := NewOutcome(job.mutant, "stopped", "")
 		outcomes = append(outcomes, unreached)
 	}
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
 	running := &running{
-		ctx: ctx, kept: kept, outcomes: outcomes, opts: opts,
-		next: make(chan int), done: make(chan int),
+		ctx: workerCtx, stop: stopWorkers,
+		kept: kept, outcomes: outcomes, opts: opts,
+		pace: opts.pacing(kept), next: make(chan int, len(trees)),
+		done: make(chan int), took: make([]time.Duration, len(kept)),
+		started: make([]bool, len(kept)),
 	}
 	for _, tree := range trees {
 		running.group.Add(count.One)
 		go running.worker(tree)
+		running.hand()
 	}
-	go running.feed()
 	go running.finish()
-	follow(running.done, outcomes, len(kept), opts)
-	return outcomes
+	follow(running.done, outcomes, len(kept), opts, running.finished)
+	if opts.sampled {
+		outcomes = startedOnly(outcomes, running.started)
+	}
+	return ran{outcomes: outcomes, sample: running.pace.lines(),
+		scores: running.pace.scores()}
+}
+
+// startedOnly is the outcomes of the kept mutants that were started,
+// and every outcome past them.
+func startedOnly(outcomes []Outcome, started []bool) []Outcome {
+	var out []Outcome
+	for i, made := range outcomes {
+		if i >= len(started) || started[i] {
+			out = append(out, made)
+		}
+	}
+	return out
 }
 
 // running is the mutants being run over the trees: the ones to run,
-// where each outcome goes, the channel the next index comes on and the
-// channel a finished index goes out on.
+// where each outcome goes and how long each took, which were started,
+// the pace that picks the next, the channel the next index comes on and
+// the channel a finished index goes out on.
 type running struct {
 	ctx      context.Context
+	stop     context.CancelFunc
 	kept     []work
 	outcomes []Outcome
+	took     []time.Duration
+	started  []bool
 	opts     Options
+	pace     pace
 	next     chan int
+	closed   bool
 	done     chan int
 	group    sync.WaitGroup
 }
@@ -915,24 +1335,56 @@ type running struct {
 func (run *running) worker(tree string) {
 	defer run.group.Done()
 	for index := range run.next {
-		job, bound := run.kept[index], run.opts.timeout
-		files := run.opts.files
-		run.outcomes[index] = runOne(run.ctx, tree, job, bound, files)
+		made, took, damaged := run.one(tree, index)
+		run.outcomes[index], run.took[index] = made, took
+		if damaged {
+			run.stop()
+		}
 		run.done <- index
 	}
 }
 
-// feed hands out each mutant's index in order, and stops when the run
-// is cancelled.
-func (run *running) feed() {
-	defer close(run.next)
-	for i := range run.kept {
-		select {
-		case <-run.ctx.Done():
-			return
-		case run.next <- i:
-		}
+// one runs one mutant in a tree. a sample spends time, so there it is
+// timed by the run's clock; the census reads the clock no more than it
+// did, and takes no time.
+func (run *running) one(tree string, index int) (Outcome, time.Duration, bool) {
+	job, bound := run.kept[index], run.opts.timeout
+	files, world := run.opts.files, run.opts.world
+	if !run.opts.sampled {
+		made, damaged := runOne(run.ctx, tree, job, bound, files, world)
+		return made, noDuration, damaged
 	}
+	began := run.opts.now()
+	made, damaged := runOne(run.ctx, tree, job, bound, files, world)
+	return made, run.opts.now().Sub(began), damaged
+}
+
+// hand starts the next mutant the pace gives. Once there is none, or
+// the run is cancelled, next closes and the workers finish what they
+// hold. next has room for one a worker, and no more than one a worker
+// is ever out, so the hand never waits.
+func (run *running) hand() {
+	if run.closed {
+		return
+	}
+	index, more := count.Nothing, false
+	if run.ctx.Err() == nil {
+		index, more = run.pace.next()
+	}
+	if !more {
+		run.closed = true
+		close(run.next)
+		return
+	}
+	run.started[index] = true
+	run.next <- index
+}
+
+// finished gives the pace a finished mutant, and hands out the next in
+// its place.
+func (run *running) finished(index int) {
+	run.pace.record(index, run.outcomes[index], run.took[index])
+	run.hand()
 }
 
 // finish closes done once every worker has.
@@ -940,6 +1392,68 @@ func (run *running) finish() {
 	run.group.Wait()
 	close(run.done)
 }
+
+// pace is what decides the order mutants start in and when they stop
+// starting: the census, or a sample. The runner asks it for the next
+// mutant as a worker frees up, and gives back each outcome.
+type pace interface {
+	// next is the index of the next mutant to start, and false when no
+	// more are to start.
+	next() (int, bool)
+	// record is what became of a mutant, and how long it ran.
+	record(index int, made Outcome, took time.Duration)
+	// lines is what the pace has to say of the run once it ends.
+	lines() []string
+	// scores is each package's score once the run ends.
+	scores() []Score
+}
+
+// pacing is the pace these options ask for over the kept mutants.
+func (asked Options) pacing(kept []work) pace {
+	if asked.sampled {
+		return drawing(kept, asked)
+	}
+	return counting(kept, asked.letBy)
+}
+
+// census is every mutant, in listing order, never stopping early, and
+// each package's tally of what became of them.
+type census struct {
+	total, at int
+	letBy     map[string]string
+	// in is the package of each kept index, by its place in packages.
+	in       []int
+	packages []tallied
+}
+
+// next is the mutant after the last, until there is none.
+func (every *census) next() (int, bool) {
+	if every.at >= every.total {
+		return count.Nothing, false
+	}
+	every.at++
+	return count.Last(every.at), true
+}
+
+// record tallies a mutant that ran in its package. a census stops for
+// nothing, and takes no time.
+func (every *census) record(index int, made Outcome, _ time.Duration) {
+	fate, did := fateOf(made, every.letBy)
+	if !did {
+		return
+	}
+	in := &every.packages[every.in[index]]
+	in.run++
+	switch fate {
+	case sample.Killed:
+		in.killed++
+	case sample.Survived:
+		in.survived++
+	}
+}
+
+// lines is nothing: a census says its tally and no estimate.
+func (*census) lines() []string { return nil }
 
 // the bounds the docs give: an unchanged suite has five times a mutant's
 // timeout, a build as long again as its tests, and go test five seconds
@@ -956,8 +1470,10 @@ const everyFifty = 50
 
 // follow reads the finished mutants as they come and says how far the
 // run has got, every fifty or after thirty quiet seconds, with the time
-// so far and about how much is left.
-func follow(done <-chan int, outcomes []Outcome, total int, opts Options) {
+// so far and about how much is left. each finished index is given to
+// finished once it is counted.
+func follow(done <-chan int, outcomes []Outcome, total int, opts Options,
+	finished func(int)) {
 	tick := time.NewTicker(opts.quietFor)
 	defer tick.Stop()
 	progress := &progress{opts: opts, total: total,
@@ -973,6 +1489,7 @@ func follow(done <-chan int, outcomes []Outcome, total int, opts Options) {
 			progress.finished++
 			progress.counts[outcomes[index].state]++
 			opts.tellDecided(outcomes[index])
+			finished(index)
 			if progress.finished%everyFifty == count.Nothing &&
 				progress.finished < total {
 				progress.report()
@@ -1013,7 +1530,8 @@ type progress struct {
 }
 
 // report says how far the run has got, and about how much is left at
-// the pace so far.
+// the pace so far. a sample may stop before every mutant has run, so
+// its estimate is at most that.
 func (far *progress) report() {
 	elapsed := far.opts.now().Sub(far.start)
 	if count.None(far.finished) {
@@ -1025,16 +1543,21 @@ func (far *progress) report() {
 	} else {
 		left := elapsed / time.Duration(far.finished)
 		left *= time.Duration(far.total - far.finished)
+		bound := "about"
+		if far.opts.sampled {
+			bound = "at most"
+		}
 		far.opts.say(
 			"mutants: %d of %d done: killed %d, "+
 				"survived %d%s; %s so far, "+
-				"about %s left",
+				"%s %s left",
 			far.finished,
 			far.total,
 			far.counts["killed"],
 			far.counts["survived"],
 			lateOnes(far.counts["timed out"]),
 			About(elapsed),
+			bound,
 			About(left),
 		)
 	}
@@ -1085,9 +1608,15 @@ type judging struct {
 // suite runs one package's unchanged tests and says whether the run
 // was cancelled under it.
 func (judge *judging) suite(in pkg) bool {
-	began := judge.opts.now()
+	world := judge.opts.world
 	bound := suiteTimes * judge.opts.timeout
-	output, err, _ := test(judge.ctx, judge.tree, in, bound)
+	if err := warm(judge.ctx, judge.tree, in, bound, world); err != nil &&
+		judge.ctx.Err() == nil {
+		judge.opts.say("unchanged: %s cache warm failed: %v; "+
+			"suite timing may include compilation", in.dir, err)
+	}
+	began := judge.opts.now()
+	output, err, _ := test(judge.ctx, judge.tree, in, bound, world)
 	if judge.ctx.Err() != nil {
 		return true
 	}
@@ -1145,43 +1674,60 @@ func runOne(
 	job work,
 	timeout time.Duration,
 	files Files,
-) Outcome {
-	out := NewOutcome(job.mutant, "broken", "")
+	world *contain.World,
+) (out Outcome, damaged bool) {
+	out = NewOutcome(job.mutant, "broken", "")
+	if ctx.Err() != nil {
+		out.state = "stopped"
+		return out, false
+	}
 	path := filepath.Join(tree, job.mutant.file)
 	original, err := os.ReadFile(path)
 	if err != nil {
 		out.failing = err.Error()
-		return out
+		return out, false
 	}
 	// the copy keeps the file's mode. a read-only source is still
 	// editable here.
 	if err := files.Chmod(path, ownerWrites); err != nil {
 		out.failing = err.Error()
-		return out
+		return out, false
 	}
-	defer files.WriteFile(path, original, ownerWrites)
+	defer func() {
+		if err := files.WriteFile(path, original, ownerWrites); err != nil {
+			damaged = true
+			out.state = "broken"
+			restore := fmt.Sprintf("restore %s: %v",
+				job.mutant.file, err)
+			if out.failing != "" {
+				restore = out.failing + "; " + restore
+			}
+			out.failing = restore
+		}
+	}()
 	err = files.WriteFile(path, job.mutant.source, ownerWrites)
 	if err != nil {
 		out.failing = err.Error()
-		return out
+		return out, false
 	}
-	output, err, timedOut := test(ctx, tree, job.in, timeout)
+	output, err, timedOut := test(ctx, tree, job.in, timeout, world)
 	if ctx.Err() != nil {
 		out.state = "stopped"
-		return out
+		return out, false
 	}
 	out.state, out.failing = classify(output, err, timedOut)
-	return out
+	return out, false
 }
 
-// test runs one package's tests in a copy of the tree, under nice and
-// with the workspace off so the copy stands alone. it says what go test
-// printed and whether it ran out of time.
+// test runs one package's tests in a copy of the tree, under nice and in
+// the run's world, so the copy stands alone and reaches nothing of the
+// caller's. it says what go test printed and whether it ran out of time.
 func test(
 	ctx context.Context,
 	tree string,
 	in pkg,
 	timeout time.Duration,
+	world *contain.World,
 ) ([]byte, error, bool) {
 	// the build is not the tests' to time, so it has as long again
 	bound, cancel := context.WithTimeout(ctx, buildTimes*timeout)
@@ -1205,13 +1751,42 @@ func test(
 		return nil, err, false
 	}
 	defer os.RemoveAll(scratch)
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=",
-		"TMPDIR="+scratch)
+	cmd.Env = world.Env(scratch)
 	cmd.WaitDelay = waitDelay
 	// go leads a group of its own, and stopping the run stops the group
 	procgroup.Leading(cmd)
 	output, err := cmd.CombinedOutput()
 	return output, err, bound.Err() != nil
+}
+
+// warm builds what a package's tests need into the run's build cache,
+// without running them. The run's cache starts empty, and the first
+// suite would otherwise be timed with the standard library's build in
+// it. No mutant's tests take that time.
+//
+// The timeout is held against the suite's time.
+//
+// A failure is told before the suite runs: its timing may include a build.
+func warm(
+	ctx context.Context,
+	tree string,
+	in pkg,
+	timeout time.Duration,
+	world *contain.World,
+) error {
+	bound, cancel := context.WithTimeout(ctx, buildTimes*timeout)
+	defer cancel()
+	inModule, _ := filepath.Rel(in.module, in.dir)
+	cmd := exec.CommandContext(
+		bound,
+		"nice", "go", "list", "-deps", "-test", "-export",
+		"./"+filepath.ToSlash(inModule),
+	)
+	cmd.Dir = filepath.Join(tree, in.module)
+	cmd.Env = world.Env(world.Tmp())
+	cmd.WaitDelay = waitDelay
+	procgroup.Leading(cmd)
+	return cmd.Run()
 }
 
 // lateOnes is the timed-out count as the progress line carries it, and

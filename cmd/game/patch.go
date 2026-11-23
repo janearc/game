@@ -24,7 +24,7 @@ func patchVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	if err := needStack(cfg); err != nil {
 		return err
 	}
-	remotes, err := remotesFrom(cfg, from)
+	cfg, remotes, err := withIncluded(here, cfg, from)
 	if err != nil {
 		return err
 	}
@@ -77,11 +77,12 @@ func patchMember(here repo.Repo, dirs []string, member stack.Member,
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if why, err := stack.Clone(from, member.Ref(), dir); err != nil {
+	err = stack.Clone(here.Runner(), from, member.Ref(), dir)
+	if err != nil {
 		return fmt.Errorf("patch %s: clone at %s: %s", member.Name(),
-			member.Ref(), why)
+			member.Ref(), err)
 	}
-	results, err := patch.Lay(dir, series, dry)
+	results, err := patch.Lay(here.In(dir), series, dry)
 	landing := landed(dry, err == nil)
 	for _, each := range results {
 		if each.Landed() {

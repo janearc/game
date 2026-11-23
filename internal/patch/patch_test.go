@@ -9,7 +9,16 @@ import (
 
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/patch"
+	"github.com/janearc/game/internal/repo"
 )
+
+// The tests in this file run the real git, which this project allows
+// only with the reason written beside it, and run alone. the
+// reason: they are about what git apply and git reset do to a clone, a
+// series landing whole or not at all, which is git's behaviour and not
+// this package's, and the in-memory git has no apply. they do not call
+// t.Parallel, so they run one at a time. every other test of the package
+// gives Lay a clone whose git is a mock.
 
 // the three patches the tests lay: two that land in turn, and one that
 // lands nowhere.
@@ -39,8 +48,8 @@ func member(t *testing.T, patches map[string]string) (string, string) {
 	dir, root := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(dir, "f"), "a\nb\nc\n")
 	write(t, filepath.Join(dir, ".gitignore"), "*.gen\n")
-	for _, step := range [][]string{{"init", "-q"}, {"add", "f", ".gitignore"},
-		{"commit", "-q", "-m", "the tag"}} {
+	for _, step := range [][]string{{"init", "-q", "-b", "main"},
+		{"add", "f", ".gitignore"}, {"commit", "-q", "-m", "the tag"}} {
 		run(t, dir, step...)
 	}
 	for name, body := range patches {
@@ -91,7 +100,7 @@ func lay(t *testing.T, dir, root string, dry bool) ([]patch.Result, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return patch.Lay(dir, series, dry)
+	return patch.Lay(repo.At(dir, repo.Exec()), series, dry)
 }
 
 // a series lands in name order, each patch on the one before it.

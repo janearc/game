@@ -17,12 +17,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/repo"
 )
 
 // Places is where a member's patches may be, from the stack's root and
@@ -134,44 +134,50 @@ func (result Result) Landed() bool {
 	return result.landed
 }
 
-// Lay applies the series to dir, in order. it stops at the first patch
-// that does not apply and resets dir, so nothing is left half laid. dry
-// lays the series the same way, says whether each would land, and resets
-// dir after. dir must be a clean git tree.
-func Lay(dir string, series []string, dry bool) ([]Result, error) {
+// Lay applies the series to the clone here, in order. it stops at the
+// first patch that does not apply and resets the clone, so nothing is
+// left half laid. dry lays the series the same way, says whether each
+// would land, and resets after. the clone must be a clean git tree.
+//
+// git is asked through here, so a test gives a clone whose git is a
+// mock.
+func Lay(here repo.Repo, series []string, dry bool) ([]Result, error) {
 	if count.None(len(series)) {
 		return nil, nil
 	}
-	if err := clean(dir); err != nil {
+	if err := clean(here); err != nil {
 		return nil, err
 	}
 	var results []Result
 	for _, each := range series {
-		why, landed := lay(dir, each)
+		why, landed := lay(here, each)
 		results = append(results, Result{each, landed, why})
 		if landed {
 			continue
 		}
-		if err := reset(dir); err != nil {
+		if err := reset(here); err != nil {
 			return results, err
 		}
 		return results, fmt.Errorf("patch: %s does not apply: %s",
 			filepath.Base(each), why)
 	}
 	if dry {
-		return results, reset(dir)
+		return results, reset(here)
 	}
 	return results, nil
 }
 
-// clean says why dir may not be laid on: it is not the top of its own git
-// tree, so a reset would land on whatever holds it, or it has changes
-// that a reset would take.
-func clean(dir string) error {
-	top, err := git(dir, "rev-parse", "--show-toplevel")
+// clean says why the clone may not be laid on: it is not the top of its
+// own git tree, so a reset would land on whatever holds it, or it has
+// changes that a reset would take. where git refuses, its words are the
+// reason.
+func clean(here repo.Repo) error {
+	dir := here.Dir()
+	top, err := here.Git("rev-parse", "--show-toplevel")
 	if err != nil {
-		return fmt.Errorf("patch: %s is not a git tree: %s", dir, top)
+		return fmt.Errorf("patch: %s is not a git tree: %s", dir, err)
 	}
+	top = strings.TrimSpace(top)
 	same, err := samePlace(top, dir)
 	if err != nil {
 		return err
@@ -180,36 +186,37 @@ func clean(dir string) error {
 		return fmt.Errorf("patch: %s is inside the tree at %s, not a "+
 			"clone of its own", dir, top)
 	}
-	changed, err := git(dir, "status", "--porcelain", "--ignored")
+	changed, err := here.Git("status", "--porcelain", "--ignored")
 	if err != nil {
-		return fmt.Errorf("patch: %s: %s", dir, changed)
+		return fmt.Errorf("patch: %s: %s", dir, err)
 	}
-	if changed != "" {
+	if strings.TrimSpace(changed) != "" {
 		return fmt.Errorf("patch: %s has changes in it; patches are "+
 			"laid only on a fresh clone", dir)
 	}
 	return nil
 }
 
-// lay checks one patch against dir and applies it, or says why it cannot.
-func lay(dir, file string) (string, bool) {
-	if why, err := git(dir, "apply", "--check", file); err != nil {
-		return why, false
+// lay checks one patch against the clone and applies it, or says why it
+// cannot, in git's words.
+func lay(here repo.Repo, file string) (string, bool) {
+	if _, err := here.Git("apply", "--check", file); err != nil {
+		return err.Error(), false
 	}
-	if why, err := git(dir, "apply", file); err != nil {
-		return why, false
+	if _, err := here.Git("apply", file); err != nil {
+		return err.Error(), false
 	}
 	return "", true
 }
 
-// reset puts dir back at the commit it was cloned at.
-func reset(dir string) error {
-	if why, err := git(dir, "reset", "--quiet", "--hard"); err != nil {
-		return fmt.Errorf("patch: resetting %s: %s", dir, why)
+// reset puts the clone back at the commit it was cloned at.
+func reset(here repo.Repo) error {
+	if _, err := here.Git("reset", "--quiet", "--hard"); err != nil {
+		return fmt.Errorf("patch: resetting %s: %s", here.Dir(), err)
 	}
-	why, err := git(dir, "clean", "--quiet", "-d", "-x", "--force")
+	_, err := here.Git("clean", "--quiet", "-d", "-x", "--force")
 	if err != nil {
-		return fmt.Errorf("patch: cleaning %s: %s", dir, why)
+		return fmt.Errorf("patch: cleaning %s: %s", here.Dir(), err)
 	}
 	return nil
 }
@@ -226,11 +233,4 @@ func samePlace(one, other string) (bool, error) {
 		return false, err
 	}
 	return first == second, nil
-}
-
-// git runs git in dir and returns what it said, trimmed.
-func git(dir string, args ...string) (string, error) {
-	out, err := exec.Command("git",
-		append([]string{"-C", dir}, args...)...).CombinedOutput()
-	return strings.TrimSpace(string(out)), err
 }

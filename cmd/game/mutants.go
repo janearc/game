@@ -16,9 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/lanes"
 	"github.com/janearc/game/internal/mutants"
 	"github.com/janearc/game/internal/repo"
+	"github.com/janearc/game/internal/sample"
 	"github.com/janearc/puzzlemouth/pzm"
 )
 
@@ -28,6 +31,19 @@ type mutantArgs struct {
 	workers             int
 	timeout             time.Duration
 	bench               bool
+	sampled             sampleArgs
+}
+
+// sampleArgs is what game mutants is told of a sample: whether to run
+// one, how narrow its interval, its budget and its seed, whether it is
+// one draw over the whole run, and which of those were said.
+type sampleArgs struct {
+	sample, whole    bool
+	within           float64
+	budget           time.Duration
+	seed             uint64
+	budgeted, seeded bool
+	withinSaid       bool
 }
 
 // mutantsAsked reads game mutants' flags from the pzm call. a word that is
@@ -60,6 +76,44 @@ func mutantsAsked(call pzm.Call) (mutantArgs, error) {
 		}
 		told.timeout = timeout
 	}
+	sampled, err := sampleAsked(call)
+	told.sampled = sampled
+	return told, err
+}
+
+// sampleAsked reads the flags that shape a sample. A number that is not
+// one is refused, and so is a budget less than nothing or an interval
+// of no width.
+func sampleAsked(call pzm.Call) (sampleArgs, error) {
+	told := sampleArgs{sample: call.On("sample"), whole: call.On("whole"),
+		within: sample.DefaultHalfWidth}
+	if told.withinSaid = call.Given("within"); told.withinSaid {
+		within, err := strconv.ParseFloat(call.Value("within"), 64)
+		if err != nil || !(within > count.Nothing) {
+			return told, fmt.Errorf(
+				"mutants: --within wants points more than "+
+					"nothing, not %q", call.Value("within"))
+		}
+		told.within = within
+	}
+	if told.budgeted = call.Given("budget"); told.budgeted {
+		seconds, err := strconv.ParseFloat(call.Value("budget"), 64)
+		if err != nil || seconds < count.Nothing {
+			return told, fmt.Errorf(
+				"mutants: --budget wants seconds, zero or "+
+					"more, not %q", call.Value("budget"))
+		}
+		told.budget = time.Duration(seconds * float64(time.Second))
+	}
+	if told.seeded = call.Given("seed"); told.seeded {
+		seed, err := strconv.ParseUint(call.Value("seed"), 10, 64)
+		if err != nil {
+			return told, fmt.Errorf(
+				"mutants: --seed wants a whole number, not %q",
+				call.Value("seed"))
+		}
+		told.seed = seed
+	}
 	return told, nil
 }
 
@@ -74,23 +128,13 @@ const (
 
 // mutate is game mutants. it runs every suite unchanged first, then each
 // mutant against its package's tests, and can be interrupted. it writes the
-// report where asked and says the verdict.
-func mutate(here repo.Repo, told mutantArgs, call pzm.Call) error {
+// report where asked, files each package's score and says the verdict.
+func mutate(here repo.Repo, cfg config.Config, told mutantArgs,
+	call pzm.Call) (result error) {
 	out := call.Out()
-	opts, err := mutantOptions(
-		told.only, told.again, told.workers, told.timeout,
-	)
+	opts, err := askedFor(told)
 	if err != nil {
 		return err
-	}
-	if told.bench && told.report != "" {
-		return errors.New(
-			"--bench runs no mutants, so there is nothing for " +
-				"--report to write",
-		)
-	}
-	if told.bench {
-		opts = opts.Benchmarking()
 	}
 	// the report gets each mutant as it finishes, so a run killed outright
 	// has still left every line it finished.
@@ -98,7 +142,11 @@ func mutate(here repo.Repo, told mutantArgs, call pzm.Call) error {
 	if err != nil {
 		return err
 	}
-	defer written.close()
+	defer func() {
+		if err := written.close(); err != nil {
+			result = errors.Join(result, fmt.Errorf("--report: close: %w", err))
+		}
+	}()
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
@@ -108,14 +156,24 @@ func mutate(here repo.Repo, told mutantArgs, call pzm.Call) error {
 	// the first interrupt stops the run and lets it say what it found.
 	// a second one ends the program.
 	go stopOnce(ctx, stop)
+	held, opts, err := waitTurn(ctx, here, told, opts, written)
+	if err != nil {
+		return err
+	}
 	// the miner settles before it removes its copies, which takes long.
 	// killed meanwhile the run has still left its report.
 	// what is written then is not written again.
 	tell := &settled{ctx: ctx, out: out, path: told.report}
-	found, err := mutants.Run(ctx, here.Dir(),
-		opts.Settling(tell.settle).Deciding(decidedOn(out)).
-			Recording(written.recordOn(out)))
+	record := held.counting(written.recordOn(out))
+	asked := opts.Settling(tell.settle).Deciding(decidedOn(out)).
+		Blaming(here.Runner())
+	pending := filingFor(here, cfg, told)
+	found, err := mutants.Run(ctx, here.Dir(), asked.Recording(record))
+	if found != nil && pending != nil {
+		pending.file(found.Scores(), time.Now(), os.Stderr)
+	}
 	stopped := errors.Is(err, context.Canceled)
+	held.after(err)
 	if err != nil && !stopped {
 		return err
 	}
@@ -123,6 +181,107 @@ func mutate(here repo.Repo, told mutantArgs, call pzm.Call) error {
 		return tellBench(out, *found, told.workers, stopped)
 	}
 	return tell.verdict(*found, stopped)
+}
+
+// filingFor is what the run files its scores by, keyed now, before any
+// mutant runs; nil when it files nothing. a bench runs no mutant, and a
+// run narrowed by --only or --again has no package's whole score.
+func filingFor(here repo.Repo, cfg config.Config,
+	told mutantArgs) *mutationFiling {
+	if told.bench || told.only != "" || told.again != "" {
+		return nil
+	}
+	return beforeMutants(here.Dir(), cfg, run, os.Stderr)
+}
+
+// askedFor is the run's options from what it was told. A bench runs the
+// suites alone, and refuses a --report it would have nothing to write in.
+func askedFor(told mutantArgs) (mutants.Options, error) {
+	if err := sampleRefused(told); err != nil {
+		return mutants.Options{}, err
+	}
+	opts, err := mutantOptions(
+		told.only, told.again, told.workers, told.timeout,
+	)
+	if err != nil {
+		return opts, err
+	}
+	if told.bench && told.report != "" {
+		return opts, errors.New(
+			"--bench runs no mutants, so there is nothing for " +
+				"--report to write",
+		)
+	}
+	if told.bench {
+		opts = opts.Benchmarking()
+	}
+	return sampleOptions(opts, told, time.Now), nil
+}
+
+// sampleRefused is why the sample flags make no sense together, before
+// anything is read: what shapes a sample without one, and a sample
+// beside --again or --bench. each says what to do instead.
+func sampleRefused(told mutantArgs) error {
+	asked := told.sampled
+	shaped := asked.withinSaid || asked.budgeted || asked.seeded ||
+		asked.whole
+	switch {
+	case !asked.sample && shaped:
+		return errors.New("--within, --budget, --seed and --whole " +
+			"shape a sample; add --sample to run one")
+	case !asked.sample:
+		return nil
+	case told.again != "":
+		return errors.New("--sample draws the mutants to run and " +
+			"--again names them; run --again alone on the " +
+			"report's survivors")
+	case told.bench:
+		return errors.New("--bench runs no mutants, so there " +
+			"is nothing to sample; run --bench alone")
+	}
+	return nil
+}
+
+// sampleOptions is the options running the sample asked for, if one
+// was. A seed not given is taken from the clock, and the run says it.
+func sampleOptions(opts mutants.Options, told mutantArgs,
+	now func() time.Time) mutants.Options {
+	asked := told.sampled
+	if !asked.sample {
+		return opts
+	}
+	seed := asked.seed
+	if !asked.seeded {
+		seed = uint64(now().UnixNano())
+	}
+	opts = opts.Sampling(seed, asked.within)
+	if asked.budgeted {
+		opts = opts.Spending(asked.budget)
+	}
+	if asked.whole {
+		opts = opts.Whole()
+	}
+	return opts
+}
+
+// waitTurn holds a mutation run until it has a mutants lane. Its report
+// is made before, so a path it cannot write is refused before any wait,
+// and a run that never had a lane says so in it. The run tells the queue
+// its estimate once it has one.
+func waitTurn(ctx context.Context, here repo.Repo, told mutantArgs,
+	opts mutants.Options, written *reportFile) (*lane, mutants.Options,
+	error) {
+	run := lanes.Mutating(here.Dir(), told.workers, told.bench)
+	held, err := takeLane(ctx, mutantsLane, run, os.Stderr)
+	if err != nil {
+		if reportErr := written.unrun(err); reportErr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("--report: mark not run: %w", reportErr))
+		}
+		return nil, opts, err
+	}
+	opts = opts.Estimating(held.estimated).Housing(held.leaves)
+	return held, opts, nil
 }
 
 // settled writes the report and tells the tally once, as the run settles.
@@ -172,6 +331,9 @@ func writeAndTell(out io.Writer, found mutants.Report, path string,
 // mutants. it says how many were not reached and of how many.
 func reportText(found mutants.Report, stopped bool) string {
 	text := strings.Join(found.Lines(), "\n") + "\n"
+	if sampled := found.Sample(); count.Positive(len(sampled)) {
+		text = strings.Join(sampled, "\n") + "\n" + text
+	}
 	if !stopped {
 		return text
 	}
@@ -196,9 +358,10 @@ func stopOnce(ctx context.Context, stop context.CancelFunc) {
 	stop()
 }
 
-// ownerWrites is the mode a report is written with: the owner writes
-// and everyone reads, defined as 0644 in sys/stat.h's bits.
-const ownerWrites = 0o644
+// ownerWrites is the mode a report, a table or any other file game
+// keeps for its owner is written with: the owner reads and writes and
+// no one else does, defined as 0600 in sys/stat.h's bits.
+const ownerWrites = 0o600
 
 // quietFor is how long a run may go without a word, defined by the docs
 // as thirty seconds.
@@ -210,8 +373,13 @@ func mutantOptions(
 	workers int,
 	timeout time.Duration,
 ) (mutants.Options, error) {
+	procs := procsInForce
+	if procs == "" {
+		procs = os.Getenv(procsName)
+	}
 	opts := mutants.Ask(workers, timeout).Nowed(time.Now).
-		QuietAfter(quietFor).Writing(mutants.Disk())
+		QuietAfter(quietFor).Writing(mutants.Disk()).
+		Holding(procs)
 	if !count.Positive(workers) {
 		return opts, errors.New("--workers wants one or more")
 	}
@@ -314,8 +482,9 @@ func tellBench(
 	for _, one := range broken {
 		fmt.Fprintf(out, "  broken: %s\n", one)
 	}
+	tellWarnings(out, found.Warnings())
 	stale := found.Stale()
-	tellStale(out, stale)
+	tellStale(out, found)
 	if stopped {
 		fmt.Fprintln(out,
 			"bench: stopped before every suite ran; partial")
@@ -328,14 +497,23 @@ func tellBench(
 	return mutantsVerdict(len(broken), len(stale), nil, stopped)
 }
 
-// tellStale writes on out the lines of .mutants the source has moved on
-// from.
-func tellStale(out io.Writer, stale []string) {
-	for _, name := range stale {
+// tellWarnings writes on out what reading the reasons had to say. none
+// of it fails the run.
+func tellWarnings(out io.Writer, warnings []string) {
+	for _, said := range warnings {
+		fmt.Fprintf(out, "warning: %s\n", said)
+	}
+}
+
+// tellStale writes on out the reasons the source has moved on from, each
+// with the file it was read from.
+func tellStale(out io.Writer, found mutants.Report) {
+	for _, name := range found.Stale() {
 		fmt.Fprintf(
 			out,
-			"stale: .mutants names a change the source no longer "+
+			"stale: %s names a change the source no longer "+
 				"has: %s\n",
+			found.StaleIn(name),
 			name,
 		)
 	}
@@ -347,6 +525,7 @@ func tellStale(out io.Writer, stale []string) {
 func tellMutants(
 	out io.Writer, found mutants.Report, stopped bool,
 ) error {
+	tellWarnings(out, found.Warnings())
 	for _, pkg := range found.Untested() {
 		fmt.Fprintf(out, "untested: %s has source and no tests\n", pkg)
 	}
@@ -355,7 +534,7 @@ func tellMutants(
 		fmt.Fprintf(out, "broken: %s; nothing of it was run\n", one)
 	}
 	stale := found.Stale()
-	tellStale(out, stale)
+	tellStale(out, found)
 	outcomes := found.Outcomes()
 	counts := map[string]int{}
 	for _, made := range outcomes {
@@ -388,6 +567,9 @@ func tellMutants(
 		counts["equivalent"],
 		counts["unbuildable"],
 	)
+	for _, line := range found.Sample() {
+		fmt.Fprintln(out, line)
+	}
 	return mutantsVerdict(len(broken), len(stale), counts, stopped)
 }
 
@@ -489,17 +671,36 @@ func openReport(path string) (*reportFile, error) {
 		return nil, fmt.Errorf("--report: %w", err)
 	}
 	if _, err := fmt.Fprintln(file, runningLine); err != nil {
-		file.Close()
-		return nil, fmt.Errorf("--report: %w", err)
+		return nil, fmt.Errorf("--report: %w", errors.Join(err, file.Close()))
 	}
 	return &reportFile{file: file}, nil
 }
 
-// close closes the report's file, if it has one.
-func (written *reportFile) close() {
-	if written.file != nil {
-		written.file.Close()
+// unrun puts in place of the report's first line why no mutant ran, so
+// a report left by a run that never had a lane does not say it is
+// running.
+//
+// With no report asked for there is no file, and the file's own methods
+// refuse to write. So does a file that cannot be written, which was said
+// to be so already.
+func (written *reportFile) unrun(why error) error {
+	if written.file == nil {
+		return nil
 	}
+	line := fmt.Sprintf("not run: %v\n", why)
+	if err := written.file.Truncate(int64(count.Nothing)); err != nil {
+		return err
+	}
+	_, err := written.file.WriteAt([]byte(line), int64(count.Nothing))
+	return err
+}
+
+// close closes the report's file, if it has one.
+func (written *reportFile) close() error {
+	if written.file != nil {
+		return written.file.Close()
+	}
+	return nil
 }
 
 // recordOn writes every finished mutant's line to the report as it

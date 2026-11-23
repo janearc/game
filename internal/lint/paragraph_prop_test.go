@@ -15,6 +15,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/lint"
+	"github.com/janearc/game/internal/repo"
 )
 
 // a line of prose: starts with a letter, so it is not a heading, a
@@ -25,6 +26,7 @@ var prose = rapid.StringMatching(`[a-z][a-z ,]{0,40}`)
 // paragraphs longer than the rule, each at its first line.
 type paragraphsProperty struct {
 	dir       string
+	here      repo.Repo // the directory as the lint is given it
 	mostRule  int
 	mostLines int
 	mostSizes int
@@ -78,7 +80,7 @@ func (prop paragraphsProperty) ran(
 	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(prop.dir)
+	found, err := linter.Run(prop.here)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +97,10 @@ func (prop paragraphsProperty) ran(
 // exactly the paragraphs longer than the rule, each at its first line.
 func TestDocParagraphsFindsExactlyTheLongOnes(t *testing.T) {
 	onPath(t, quietStaticcheck(t))
+	dir := t.TempDir()
 	prop := paragraphsProperty{
-		dir:       t.TempDir(),
+		dir:       dir,
+		here:      at(t, dir),
 		mostRule:  int(held(t, "drawn-most-paragraph")),
 		mostLines: int(held(t, "drawn-most-lines")),
 		mostSizes: int(held(t, "drawn-most-sizes")),
@@ -114,6 +118,7 @@ const tabWidth = 8
 // goes to the next column that is a multiple of eight, as go prints it.
 type widthProperty struct {
 	dir  string
+	here repo.Repo // the directory as the lint is given it
 	text *rapid.Generator[string]
 	most int
 }
@@ -134,7 +139,7 @@ func (prop widthProperty) check(t *rapid.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(prop.dir)
+	found, err := linter.Run(prop.here)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +161,8 @@ func (prop widthProperty) check(t *rapid.T) {
 func TestWidthCountsRunesAndTabsAsGoPrintsThem(t *testing.T) {
 	onPath(t, quietStaticcheck(t))
 	text := rapid.StringMatching(`[a-zA-Z0-9 .,;:éß→]{0,40}`)
-	prop := widthProperty{dir: t.TempDir(), text: text, most: tabWidth * tabWidth}
+	dir := t.TempDir()
+	prop := widthProperty{dir: dir, here: at(t, dir), text: text,
+		most: tabWidth * tabWidth}
 	rapid.Check(t, prop.check)
 }

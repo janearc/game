@@ -10,15 +10,14 @@ semgrep and the Xcode settings pass) are now in dismay. They are not in game.
 
 ## Verbs
 
-    game aslr     prove the built Go binaries are position-independent
-    game leaks    find what a Go program holds outside the Go heap
+    game aslr go  build, then check Mach-O binaries for PIE
+    game leaks go build and run commands under macOS leaks
     game harden   audit Go source and modules
 
 ### game aslr
 
 `cmd/game/aslr.go`, tests in `cmd/game/aslr_test.go`.
 
-    game aslr                      check every Mach-O already in bin/
     game aslr go                   build every cmd/*, then check
 
 Each Mach-O is read with `otool -hv`. An `EXECUTE` slice without the `PIE`
@@ -31,9 +30,13 @@ their filetype and are not asked for the flag. `otool` ships with macOS.
 
     game leaks go
 
-Every `cmd/*` is built into `bin/` and run under Apple's `leaks` tool, which
-sees only what the program holds outside the Go heap, in cgo and system
-frameworks. `leaks` ships with macOS.
+Every `cmd/*` is built into `bin/` and run without arguments under Apple's
+`leaks` tool. The run covers only the paths the program executes without
+arguments, and sees only allocations outside the Go heap, such as cgo and
+system frameworks.
+
+It does not exercise every command or prove the Go heap is leak-free. `leaks`
+ships with macOS.
 
 ## game harden
 

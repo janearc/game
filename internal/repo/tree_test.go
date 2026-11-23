@@ -435,8 +435,59 @@ func TestRemoteMainIgnoresOtherBranches(t *testing.T) {
 	t.Parallel()
 	work, runner := mocked(t)
 	runner.EXPECT().Run("/work", "", nil,
-		[]string{"ls-remote", "road", "refs/heads/main"}).Return("", nil)
+		[]string{"ls-remote", "--", "road", "refs/heads/main"}).Return("", nil)
 	if got, err := work.RemoteMain("road"); err != nil || got != "" {
 		t.Errorf("a road with only work: %q, %v", got, err)
+	}
+}
+
+// the remote's main, tag and branch are asked in one call, and each is
+// taken from its own exact name: another ref that git printed for the
+// patterns is not mistaken for one. an annotated tag is read through to
+// its commit, the peeled row, so the tag is the commit it is at.
+func TestRemoteRefsAreReadInOneContact(t *testing.T) {
+	t.Parallel()
+	work, runner := mocked(t)
+	printed := "aaa\trefs/heads/main\nbbb\trefs/tags/v1\n" +
+		"ccc\trefs/tags/v1^{}\nddd\trefs/heads/x/release/v1\n" +
+		"eee\trefs/heads/release/v1"
+	runner.EXPECT().Run("/work", "", nil, []string{"ls-remote", "--", "road",
+		"refs/heads/main", "refs/tags/v1", "refs/tags/v1^{}",
+		"refs/heads/release/v1"}).
+		Return(printed, nil).Times(count.One)
+	got, err := work.RemoteRefs("road", "v1", "release/v1")
+	if err != nil || got.Main() != "aaa" || got.Tag() != "ccc" ||
+		got.Branch() != "eee" {
+		t.Errorf("got %q, %q, %q, %v", got.Main(), got.Tag(),
+			got.Branch(), err)
+	}
+}
+
+// a lightweight tag has no peeled row: the tag is the commit it names.
+func TestRemoteRefsTakeALightweightTagAsItIs(t *testing.T) {
+	t.Parallel()
+	work, runner := mocked(t)
+	runner.EXPECT().Run("/work", "", nil, []string{"ls-remote", "--", "road",
+		"refs/heads/main", "refs/tags/v1", "refs/tags/v1^{}"}).
+		Return("aaa\trefs/heads/main\nbbb\trefs/tags/v1", nil).
+		Times(count.One)
+	got, err := work.RemoteRefs("road", "v1", "")
+	if err != nil || got.Tag() != "bbb" {
+		t.Errorf("got %q, %v", got.Tag(), err)
+	}
+}
+
+// a tag or a branch not asked for is not in the call, and is empty.
+func TestRemoteRefsAskOnlyForWhatIsNamed(t *testing.T) {
+	t.Parallel()
+	work, runner := mocked(t)
+	runner.EXPECT().Run("/work", "", nil, []string{"ls-remote", "--", "road",
+		"refs/heads/main"}).Return("aaa\trefs/heads/main", nil).
+		Times(count.One)
+	got, err := work.RemoteRefs("road", "", "")
+	if err != nil || got.Main() != "aaa" || got.Tag() != "" ||
+		got.Branch() != "" {
+		t.Errorf("got %q, %q, %q, %v", got.Main(), got.Tag(),
+			got.Branch(), err)
 	}
 }

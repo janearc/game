@@ -27,7 +27,7 @@ func lintVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 		)
 		return nil
 	}
-	found, err := rules.Run(here.Dir())
+	found, err := rules.Run(here)
 	if err != nil {
 		return err
 	}

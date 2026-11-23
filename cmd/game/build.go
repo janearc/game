@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/never"
 	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/sticky"
 	"github.com/janearc/puzzlemouth/pzm"
@@ -39,8 +42,13 @@ func buildWord(
 	coloured bool,
 	executable func() (string, error),
 ) error {
-	var err error
 	word, _, said := verbWord(args)
+	if word != preBuild {
+		if err := beforeBuilding(here, cfg, out); err != nil {
+			return err
+		}
+	}
+	var err error
 	switch {
 	case !said:
 		err = buildBinaries(here, cfg, madeBy(here), run, out, coloured)
@@ -62,7 +70,7 @@ func buildWord(
 }
 
 // buildBinaries builds every cmd/* into bin/ with a stamp, for --age and
-// --who to read.
+// --who to read. building game itself, it bakes the never-words in first.
 //
 // the stamp is the commit and its time, never the clock. it names who
 // built it and the session lines that end the commits behind it. those
@@ -95,8 +103,10 @@ func buildBinaries(here repo.Repo, cfg config.Config, maker string,
 		}
 	}
 	commit, stamp := stamped(here, maker)
-	os.MkdirAll(here.Path("bin"), folderMode)
-	if err := bakeNever(here, cfg, by); err != nil {
+	if err := makeBin(here.Dir()); err != nil {
+		return fmt.Errorf("build: make bin: %w", err)
+	}
+	if err := bakeNever(here, cfg, out); err != nil {
 		return err
 	}
 	for _, entry := range entries {
@@ -105,14 +115,19 @@ func buildBinaries(here repo.Repo, cfg config.Config, maker string,
 		}
 		name := entry.Name()
 		program := filepath.Join("bin", name)
-		_, err := by(here.Dir(), "go", "build", "-trimpath", "-ldflags",
-			stamp, "-o", program, "./cmd/"+name)
-		if err != nil {
-			return err
-		}
-		err = signGo(here.Dir(), program, by, runtime.GOOS)
-		if err != nil {
-			return err
+		if cfg.Named() == "game" && name == "game" && isGameModule(here) {
+			if err := buildSelf(here, stamp, by, out); err != nil {
+				return err
+			}
+		} else {
+			_, err := by(here.Dir(), "go", "build", "-trimpath", "-ldflags",
+				stamp, "-o", program, "./cmd/"+name)
+			if err != nil {
+				return err
+			}
+			if err := signGo(here.Dir(), program, by, runtime.GOOS); err != nil {
+				return err
+			}
 		}
 		verb := "build"
 		if stuck {
@@ -127,20 +142,30 @@ func buildBinaries(here repo.Repo, cfg config.Config, maker string,
 	return nil
 }
 
-// madeBy is who is building here: the session id in the environment and
-// this machine.
+// madeBy is who is building here: the first valid known agent session and
+// this machine. A human shell has no session unless one was supplied.
 func madeBy(here repo.Repo) string {
 	host, _ := os.Hostname()
-	return builder(here, os.Getenv("CLAUDE_CODE_SESSION_ID"), host)
+	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "KEEL_SID"} {
+		if sid := os.Getenv(name); sessionID.MatchString(sid) {
+			return builder(here, sid, host)
+		}
+	}
+	return builder(here, "", host)
 }
 
-// bakeNever puts game's configured never-word hashes where go embeds them.
-func bakeNever(here repo.Repo, cfg config.Config, by runner) error {
+// bakeNever puts game's configured never-word hashes where go embeds them,
+// in this process, and says what it did on out. only game itself has them.
+func bakeNever(here repo.Repo, cfg config.Config, out io.Writer) error {
 	if cfg.Named() != "game" {
 		return nil
 	}
-	_, err := by(here.Dir(), "go", "run", "./cmd/never")
-	return err
+	said, err := never.Bake(cfg.Words(), here.Dir())
+	if err != nil {
+		return fmt.Errorf("never: %w", err)
+	}
+	fmt.Fprintln(out, "never:", said)
+	return nil
 }
 
 // shortCommit is the short hash of HEAD, marked dirty when the tree is.
@@ -164,7 +189,9 @@ func stamped(here repo.Repo, maker string) (commit, stamp string) {
 	commit = shortCommit(here)
 	when, _ := here.Git("log", "-1", "--format=%cI")
 	sids := sessions(here)
-	stamp = fmt.Sprintf("-X main.build=%s -X main.built=%s", commit, when)
+	tag := releaseAt(here)
+	stamp = fmt.Sprintf("-X main.build=%s -X main.built=%s "+
+		"-X main.stampedVersion=%s", commit, when, tag)
 	for _, name := range []string{"who", "stampedWho"} {
 		stamp += fmt.Sprintf(" -X 'main.%s=%s'", name, maker)
 	}
@@ -172,6 +199,24 @@ func stamped(here repo.Repo, maker string) (commit, stamp string) {
 		stamp += fmt.Sprintf(" -X main.%s=%s", name, sids)
 	}
 	return commit, stamp
+}
+
+// releaseAt is the release tag HEAD is at, such as v0.4.6, or nothing
+// when HEAD is at none, or the tree is dirty and so is not the release.
+//
+// a tag behind HEAD says nothing: a release is tagged on the dist, so a
+// build from the road finds only old tags, and would take itself for
+// older than it is.
+func releaseAt(here repo.Repo) string {
+	if clean, _ := here.Clean(); !clean {
+		return ""
+	}
+	tag, err := here.Git("describe", "--tags", "--exact-match",
+		"--match", "v[0-9]*.[0-9]*.[0-9]*")
+	if err != nil {
+		return ""
+	}
+	return tag
 }
 
 // signer is the program that signs a Go binary on a Mac.
@@ -199,10 +244,12 @@ func signGo(dir, program string, by runner, goos string) error {
 // pairing".
 func syncBuild(here repo.Repo, cfg config.Config, out io.Writer) error {
 	mine, held := cfg.Mine()
-	if !held || mine.Road() == "" {
+	roads := mine.Roads()
+	if !held || count.None(len(roads)) {
 		return nil
 	}
-	road, err := roadFor(here, cfg)
+	con := consoleOf(out)
+	road, err := roadFor(here, cfg, con)
 	if err != nil {
 		return err
 	}
@@ -247,7 +294,8 @@ func buildDocker(here repo.Repo, cfg config.Config,
 		return fmt.Errorf("docker build %s: %w", image, err)
 	}
 	fmt.Fprintf(out, "build docker: %s\n", image)
-	if needs := cfg.Needs(); count.None(len(needs)) {
+	declared := len(cfg.Needs()) + len(cfg.Wants())
+	if count.None(declared) {
 		return nil
 	}
 	var yaml strings.Builder
@@ -261,17 +309,75 @@ func buildDocker(here repo.Repo, cfg config.Config,
 		key, value, _ := strings.Cut(kv, "=")
 		fmt.Fprintf(&yaml, "  %s: %q\n", key, value)
 	}
-	os.MkdirAll(here.Path("bin"), folderMode)
-	path := here.Path("bin", name+"-settings.yaml")
-	settings := []byte(yaml.String())
-	if err := os.WriteFile(path, settings, ownerOnly); err != nil {
+	filename := name + "-settings.yaml"
+	if err := writeDockerSettings(here, filename,
+		[]byte(yaml.String())); err != nil {
 		return err
 	}
+	path := here.Path("bin", filename)
 	fmt.Fprintf(
 		out,
 		"build docker: the settings it needs are in %s, for "+
 			"the cluster, not the image\n",
 		path,
 	)
+	return nil
+}
+
+// writeDockerSettings pins the checkout and bin while it writes settings.
+func writeDockerSettings(
+	here repo.Repo, name string, settings []byte,
+) (result error) {
+	root, err := os.OpenRoot(here.Dir())
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, root.Close()) }()
+	if err := root.MkdirAll("bin", binMode); err != nil {
+		return fmt.Errorf("build: make bin: %w", err)
+	}
+	bin, err := root.OpenRoot("bin")
+	if err != nil {
+		return fmt.Errorf("build: open bin: %w", err)
+	}
+	defer func() { result = errors.Join(result, bin.Close()) }()
+	return writeSettings(bin, name, settings)
+}
+
+// writeSettings replaces the settings with a private file. WriteFile would
+// keep a pre-existing file's mode, which could expose the new settings.
+func writeSettings(bin *os.Root, name string, settings []byte) (result error) {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name {
+		return fmt.Errorf("invalid settings filename %q", name)
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
+	staged := fmt.Sprintf(".game-settings-%x", token)
+	file, err := bin.OpenFile(staged,
+		os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	moved := false
+	defer func() {
+		if moved {
+			return
+		}
+		if err := bin.Remove(staged); err != nil &&
+			!errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result,
+				fmt.Errorf("remove staged settings: %w", err))
+		}
+	}()
+	_, writeErr := file.Write(settings)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	if err := bin.Rename(staged, name); err != nil {
+		return err
+	}
+	moved = true
 	return nil
 }

@@ -15,7 +15,7 @@ func TestCleanLeavesTrackedBinFiles(t *testing.T) {
 	dir := t.TempDir()
 	work := repoAt(dir)
 	for _, args := range [][]string{
-		{"init", "-q"},
+		{"init", "-q", "-b", "main"},
 		{"config", "user.email", "t@example.com"},
 		{"config", "user.name", "t"},
 	} {

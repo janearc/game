@@ -79,3 +79,27 @@ numbers:
     says: the most blank lines between drawn paragraphs
     kind: picked
     by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a
+
+  - name: tab-narrow
+    value: 2
+    says: the tab width the tests set, as the tree's own .game sets it
+    kind: picked
+    by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where lint tab was written
+
+  - name: tab-depth
+    value: 5
+    says: the tabs that lead the code line in the tab tests, a line five deep
+    kind: picked
+    by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where lint tab was written
+
+  - name: tab-code-run
+    value: 70
+    says: the characters after the tabs in the tab tests, so the line fits 80 at tab 2 and does not at gofmt's 8
+    kind: picked
+    by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where lint tab was written
+
+  - name: tab-most
+    value: 8
+    says: the widest tab the property draws
+    kind: picked
+    by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where lint tab was written

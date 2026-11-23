@@ -1,0 +1,9 @@
+# how long a run has run, and how game lanes says it: to the minute,
+# and under a minute as that. picked by game's lanes tests, 2026-11-06.
+59s | under a minute
+90s | 2m
+1m | 1m
+1h | 1h
+1h0m29s | 1h
+2h10m | 2h10m
+1h59m31s | 2h

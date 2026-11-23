@@ -26,7 +26,7 @@ func TestWhoNamesTheReleaseAndTheLastThree(t *testing.T) {
 	gitAt(t, tree.Dir(), "commit", "-q", "--allow-empty", "-m",
 		"four\n\nsigned by nobody\n\nab/0123abcd")
 	dist := filepath.Join(root, "dist.git")
-	gitAt(t, root, "init", "-q", "--bare", dist)
+	gitAt(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	released := gitAt(t, tree.Dir(), "rev-parse", "HEAD~2")
 	gitAt(t, tree.Dir(), "push", "-q", dist, released+":refs/heads/main")
 	cfg := loadedAs(t, "x", block("x", "", dist), nil)

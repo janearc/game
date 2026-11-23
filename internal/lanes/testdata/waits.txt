@@ -1,0 +1,13 @@
+# the run in the lane, the runs waiting ahead, and when a run behind
+# them is told it starts. the run in the lane is "bound SPAN", its
+# estimate, or "nothing"; each run waiting is its tree's last run, or
+# "?" for a tree with none; "-" is no run waiting. picked by game's
+# lanes tests, 2026-11-06.
+bound 15m | - | you start in about 15m
+bound 10m | 5m | you start in about 15m
+bound 10m | 5m 20m | you start in about 35m
+bound 30s | - | you start in under a minute
+bound 10m | ? | you start in about 10m, counting only the runs ahead that have said how long they take
+bound 10m | 5m ? 20m | you start in about 15m, counting only the runs ahead that have said how long they take
+nothing | - | how long you wait is not known yet: a run ahead has not said how long it takes
+bound 1m | - | you start in about 1m

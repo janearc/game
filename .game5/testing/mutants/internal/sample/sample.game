@@ -1,0 +1,21 @@
+# the changes to sample.go that game mutants lets by, as NAME :: WHY.
+# each is argued from the arithmetic: no estimate, interval or stop can
+# differ. the working, for all four:
+#
+# mixed is false only when nothing survived or nothing was killed. with
+# nothing survived, weigh makes each function's weighted killed and
+# counted by the same products, so they are the same number; the sums
+# then hold killedSq = countedSq = product = X, bit for bit, and the
+# score is exactly 1. the spread is X - 2X + X: X - 2X is -X exactly,
+# and -X + X is 0. with nothing killed, every weighted killed is 0, so
+# killedSq and product are 0 and the score is 0, and the spread is
+# 0 - 0 + 0. so whenever mixed is false the spread is exactly 0, and
+# spread > 0 is false already: mixed never decides the branch.
+#
+# the sums start at +0, and an IEEE sum of two opposite numbers is +0,
+# so the spread is never -0. when mixed, the score is strictly between
+# 0 and 1, so score x (1 - score) is above 0.
+effective: mixed := made.Killed > count.Nothing && made.Survived > count.Nothing => mixed := made.Killed > count.Nothing || made.Survived > count.Nothing :: this is mixed true where one of the two counts is nothing; then the spread is exactly 0, as worked above, so spread > 0 keeps the branch shut as before
+effective: mixed := made.Killed > count.Nothing && made.Survived > count.Nothing => mixed := made.Killed >= count.Nothing && made.Survived > count.Nothing :: this differs only with nothing killed and something survived; then the spread is exactly 0, as worked above, so spread > 0 keeps the branch shut as before
+effective: mixed := made.Killed > count.Nothing && made.Survived > count.Nothing => mixed := made.Killed > count.Nothing && made.Survived >= count.Nothing :: this differs only with something killed and nothing survived; then the spread is exactly 0, as worked above, so spread > 0 keeps the branch shut as before
+effective: mixed && running.functions > count.One && spread > count.Nothing => mixed && running.functions > count.One && spread >= count.Nothing :: this differs only at a spread of exactly 0 with mixed true; then the variance is 0, score x (1 - score) / 0 is +Inf, and min(most, +Inf) is most, the count the branch not taken leaves

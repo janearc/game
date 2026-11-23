@@ -54,7 +54,7 @@ func hardenAll(dir string, by runner, out io.Writer) error {
 // hardenFinds gathers every finding the bare pass produces: the source
 // rules first, then the layers beyond them.
 func hardenFinds(dir string, by runner) ([]lint.Finding, error) {
-	src, err := lint.Hardened(dir)
+	src, err := lint.Hardened(repo.At(dir, repo.Exec()))
 	if err != nil {
 		return nil, err
 	}

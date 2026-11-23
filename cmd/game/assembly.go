@@ -40,7 +40,7 @@ func stackBuilds(
 		if _, err := by(at, "go", "vet", "./..."); err != nil {
 			return err
 		}
-		if err := tests(at, cfg, by, out); err != nil {
+		if err := tests(at, cfg, by, out, false); err != nil {
 			return err
 		}
 	}

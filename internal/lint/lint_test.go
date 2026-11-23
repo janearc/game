@@ -1,6 +1,7 @@
 package lint_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,10 +10,42 @@ import (
 	"strings"
 	"testing"
 
+	"go.uber.org/mock/gomock"
+
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/lint"
+	"github.com/janearc/game/internal/repo"
 )
+
+// lsFiles is the one thing the lint asks git: the files tracked, and
+// those untracked and not ignored, nul-separated. the tests name the
+// words themselves, so a change in the code's call fails them.
+var lsFiles = []string{"ls-files", "-z", "--cached", "--others",
+	"--exclude-standard"}
+
+// at is the repository at dir whose git is a mock answering, as git does
+// outside a repository, that there is none; the lint then walks the
+// tree. the mock is asked only for the file list and fails the test on
+// any other command.
+func at(t *testing.T, dir string) repo.Repo {
+	t.Helper()
+	git := NewMockRunner(gomock.NewController(t))
+	git.EXPECT().Run(dir, "", gomock.Nil(), lsFiles).
+		Return("", errors.New("fatal: not a git repository")).AnyTimes()
+	return repo.At(dir, git)
+}
+
+// tracking is the repository at dir whose git is a mock that, asked for
+// the file list once, lists files as ls-files -z does, whether or not
+// the disk holds them.
+func tracking(t *testing.T, dir string, files ...string) repo.Repo {
+	t.Helper()
+	git := NewMockRunner(gomock.NewController(t))
+	git.EXPECT().Run(dir, "", gomock.Nil(), lsFiles).
+		Return(strings.Join(files, "\x00")+"\x00", nil)
+	return repo.At(dir, git)
+}
 
 // lintWidth is the width rule the tests hold the lint to, as text.
 func lintWidth(t *testing.T) string {
@@ -101,7 +134,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,17 +195,15 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
-// a file not yet added is linted, and an ignored one is not: journeyer
-// found a tree called clean while four new lines were over the width.
+// a file git lists is linted, added or not yet, and one git leaves out
+// as ignored is not, though the disk holds it: journeyer found a tree
+// called clean while four new lines were over the width.
 func TestTrackedSeesNewFiles(t *testing.T) {
 	dir := t.TempDir()
-	gitIn(t, dir, "init", "-q")
-	writeIn(t, dir, ".gitignore", "build/\n")
 	writeIn(t, dir, "old.md", "synergy\n")
 	writeIn(t, dir, "new.md", "synergy\n")
 	writeIn(t, dir, "build/vendor.md", "synergy\n")
-	gitIn(t, dir, "add", "old.md", ".gitignore")
-	files := filesFound(t, dir)
+	files := filesFound(t, tracking(t, dir, "old.md", "new.md"))
 	got := map[string]bool{}
 	for _, file := range files {
 		got[file] = true
@@ -229,7 +260,7 @@ func TestParagraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +290,7 @@ func TestParagraph(t *testing.T) {
 func TestBlocky(t *testing.T) {
 	t.Parallel()
 	indented := []string{
-		"//\tgame bounce [RANGE]",
+		"//\tgame sweep [REV]",
 		"//    set     CONTACT ada@example.com",
 		"/*\n *\tgame run NAME\n */",
 	}
@@ -480,7 +511,7 @@ func TestAllow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +549,7 @@ func TestAllowRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +678,7 @@ func TestNoqaLetsALineOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,7 +716,7 @@ func TestRunRefusesAFileThatDoesNotParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := linter.Run(dir); err == nil {
+	if _, err := linter.Run(at(t, dir)); err == nil {
 		t.Error("a file that does not parse was linted")
 	}
 	width := int(held(t, "lint-width"))
@@ -694,7 +725,7 @@ func TestRunRefusesAFileThatDoesNotParse(t *testing.T) {
 	if err := os.WriteFile(bad, source, openFile); err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -760,7 +791,7 @@ func TestCommentHabits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -797,7 +828,8 @@ func TestCommentHabitsCommasAtTwo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, _ := two.Run(dir)
+	found, _ := two.Run(at(t, dir))
+	found = withoutStaticcheck(found)
 	if len(found) != int(held(t, "commas-two-findings")) {
 		t.Errorf("commas 2 finds %d, want the three sentences with "+
 			"two or more", len(found))
@@ -837,7 +869,7 @@ func only(t *testing.T, dir, name string, args ...string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +903,8 @@ func TestHabitCutsALongSentence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
+	found = withoutStaticcheck(found)
 	if err != nil || len(found) != count.Next(count.Next(count.One)) {
 		t.Fatalf("%v, %v", found, err)
 	}
@@ -996,7 +1029,7 @@ func TestGoFileEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1045,7 +1078,7 @@ func TestRunSaysTheModuleWantsANewerGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	linter := described(t, config.Ruled("comments"))
-	_, err := linter.Run(dir)
+	_, err := linter.Run(at(t, dir))
 	if err == nil || !strings.Contains(err.Error(), "asks for go1.99") {
 		t.Errorf("a newer module's parse error: %v", err)
 	}

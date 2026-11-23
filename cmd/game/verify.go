@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,8 +25,12 @@ func verifyVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 type told struct{ enc *json.Encoder }
 
 // step is one event: a step starting, passing or failing.
-func (say told) step(step, state, kind, text string, counted int) {
-	say.enc.Encode(stack.Happened(step, state, kind, text, counted))
+func (say told) step(step, state, kind, text string, counted int) error {
+	event := stack.Happened(step, state, kind, text, counted)
+	if err := say.enc.Encode(event); err != nil {
+		return fmt.Errorf("writing verify event: %w", err)
+	}
+	return nil
 }
 
 // failed reports a step's failure and returns the error. a check that
@@ -36,67 +41,125 @@ func (say told) failed(step string, err error) error {
 	if step == "check" && strings.Contains(text, "go test") {
 		step = "test"
 	}
-	say.step(step, "fail", stack.Kind(text), text, noCount)
-	return err
+	writeErr := say.step(step, "fail", stack.Kind(text), text, noCount)
+	return errors.Join(err, writeErr)
 }
 
 // verify is game verify, the child a stack member runs. it runs the
-// check where there is a module, the test targets, the build where
-// there are commands, and the lint count, and tells each as it happens.
+// check where there is a module, with the coverage its tests give, the
+// test targets, the build where there are commands, and the lint count,
+// and tells each as it happens.
 //
 // with lint harden in the .game, the harden layers beyond the source
 // rules run over what the build left, and a finding fails the member.
 func verify(here repo.Repo, cfg config.Config, out io.Writer) error {
+	return verifyWith(here, cfg, run, out)
+}
+
+// verifyWith is verify running its tools with by. its check runs the
+// tests fresh, never from go's cache: a stack member's pass is a claim.
+// they run with a cover profile, and the coverage is told after the
+// check.
+func verifyWith(here repo.Repo, cfg config.Config, by runner,
+	out io.Writer) error {
 	say := told{json.NewEncoder(out)}
 	if hasGoMod(here) {
-		say.step("check", "start", "", "", noCount)
-		if err := check(here, cfg, run, out); err != nil {
-			return say.failed("check", err)
+		if err := checkCovered(here, cfg, by, out, say); err != nil {
+			return err
 		}
-		say.step("check", "ok", "", "", noCount)
 	}
-	for _, target := range cfg.Targets() {
-		if !testTarget(target.Name()) {
-			continue
-		}
-		say.step("test", "start", "", target.Name(), noCount)
-		err := buildTarget(here, cfg, target.Name(), out)
-		if err != nil {
-			return say.failed("test", err)
-		}
-		say.step("test", "ok", "", target.Name(), noCount)
+	if err := verifyTargets(here, cfg, out, say); err != nil {
+		return err
 	}
 	if st, err := os.Stat(here.Path("cmd")); err == nil &&
 		st.IsDir() {
-		say.step("build", "start", "", "", noCount)
-		err := buildBinaries(here, cfg, madeBy(here), run, out,
+		if err := say.step("build", "start", "", "", noCount); err != nil {
+			return err
+		}
+		err := buildBinaries(here, cfg, madeBy(here), by, out,
 			stdoutColour())
 		if err != nil {
 			return say.failed("build", err)
 		}
-		say.step("build", "ok", "", "", noCount)
+		if err := say.step("build", "ok", "", "", noCount); err != nil {
+			return err
+		}
 	}
 	rules, err := lint.Describe(cfg.Lint())
 	if err != nil {
 		return say.failed("lint", err)
 	}
-	found, err := rules.Run(here.Dir())
+	found, err := rules.Run(here)
 	if err != nil {
 		return say.failed("lint", err)
 	}
-	say.step("lint", "ok", "", "", len(found))
+	if err := say.step("lint", "ok", "", "", len(found)); err != nil {
+		return err
+	}
 	if !rules.Harden() {
 		return nil
 	}
-	say.step("harden", "start", "", "", noCount)
-	beyond, err := hardenBeyondSource(here.Dir(), run)
+	if err := say.step("harden", "start", "", "", noCount); err != nil {
+		return err
+	}
+	beyond, err := hardenBeyondSource(here.Dir(), by)
 	if err != nil {
 		return say.failed("harden", err)
 	}
 	if hard := append(hardenOf(found), beyond...); !none(hard) {
 		return say.failed("harden", firstToFix(hard))
 	}
-	say.step("harden", "ok", "", "", noCount)
+	return say.step("harden", "ok", "", "", noCount)
+}
+
+// checkCovered is verify's check, run fresh with a cover profile, and
+// the coverage the tests gave told after it as the cover step: the
+// statements they ran, of all the module has. the tests run once; the
+// profile is the one check writes and reads for a floor or a report.
+func checkCovered(here repo.Repo, cfg config.Config, by runner,
+	out io.Writer, say told) error {
+	if err := say.step("check", "start", "", "", noCount); err != nil {
+		return err
+	}
+	ask := coverAsk{fresh: true, measure: true}
+	if err := checkWith(here, cfg, by, out, ask); err != nil {
+		return say.failed("check", err)
+	}
+	if err := say.step("check", "ok", "", "", noCount); err != nil {
+		return err
+	}
+	files, err := profileFiles(here.Dir())
+	if err != nil {
+		return say.failed("cover", err)
+	}
+	var ran, statements int
+	for _, file := range files {
+		ran += file.ran
+		statements += file.count
+	}
+	return say.enc.Encode(stack.Covering(ran, statements))
+}
+
+// verifyTargets runs the test targets in turn, telling each, and stops at
+// the first to fail.
+func verifyTargets(here repo.Repo, cfg config.Config, out io.Writer,
+	say told) error {
+	for _, target := range cfg.Targets() {
+		if !testTarget(target.Name()) {
+			continue
+		}
+		if err := say.step("test", "start", "", target.Name(),
+			noCount); err != nil {
+			return err
+		}
+		err := buildTarget(here, cfg, target.Name(), out)
+		if err != nil {
+			return say.failed("test", err)
+		}
+		if err := say.step("test", "ok", "", target.Name(), noCount); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

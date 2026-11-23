@@ -73,6 +73,9 @@ func events(out string) []string {
 // the command's main having no comment.
 func TestVerifyTellsEachStepAndTheLintCount(t *testing.T) {
 	t.Parallel()
+	if quietLintChild(t) {
+		return
+	}
 	tree := moduleFixture(t, nil)
 	cfg := gamed(t, "lint comments", "target test-smoke "+tree.Dir()+" :: true",
 		"target docs "+tree.Dir()+" :: false")
@@ -80,16 +83,23 @@ func TestVerifyTellsEachStepAndTheLintCount(t *testing.T) {
 	if err := verify(tree, cfg, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	want := "check start|check ok|test start|test ok|" +
+	want := "check start|check ok|cover ok|test start|test ok|" +
 		"build start|build ok|lint ok 1"
 	said := events(out.String())
 	if got := strings.Join(said, "|"); got != want {
 		t.Errorf("got  %s\nwant %s\n%s", got, want, out.String())
 	}
+	// the package's one function is run by its test; the command's main,
+	// which no test runs, counts too
+	if !strings.Contains(out.String(),
+		`"step":"cover","state":"ok","covered":1,"statements":2`) {
+		t.Errorf("the cover step:\n%s", out.String())
+	}
 }
 
 // a failing test is told as the test step failing, deterministic, and
-// verify stops there; a file gofmt would change fails the check step.
+// verify stops there. a file gofmt would change no longer fails: check
+// formats it and goes on.
 func TestVerifyTellsTheFailingStep(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ file, body, want string }{
@@ -98,11 +108,6 @@ func TestVerifyTellsTheFailingStep(t *testing.T) {
 			"package v\n\nimport \"testing\"\n\n" +
 				"func TestHi(t *testing.T) {\n\tt.Fatal(\"no\")\n}\n",
 			"test fail deterministic",
-		},
-		"a file gofmt would change": {
-			"v.go",
-			"package v\n\nfunc  Hi() string { return \"hi\" }\n",
-			"check fail deterministic",
 		},
 	}
 	for name, each := range cases {

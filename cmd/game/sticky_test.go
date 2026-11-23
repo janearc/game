@@ -21,8 +21,8 @@ func stickyFixture(t *testing.T) (one, two repo.Repo, road, dist string) {
 	dir := t.TempDir()
 	road = filepath.Join(dir, "road.git")
 	dist = filepath.Join(dir, "dist.git")
-	gitAt(t, dir, "init", "-q", "--bare", road)
-	gitAt(t, dir, "init", "-q", "--bare", dist)
+	gitAt(t, dir, "init", "-q", "-b", "main", "--bare", road)
+	gitAt(t, dir, "init", "-q", "-b", "main", "--bare", dist)
 	seed := filepath.Join(dir, "seed")
 	seeded(t, dir, seed, road)
 	return cloneOf(t, dir, road, "one"), cloneOf(t, dir, road, "two"),
@@ -231,7 +231,7 @@ func TestReleaseAfterUnstickCarriesNoTrace(t *testing.T) {
 	if err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-	if err := releasePush(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
+	if err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release push: %v", err)
 	}
 	main, err := one.RemoteMain(dist)
@@ -286,7 +286,7 @@ func TestReleasePushRefusesWhileStuck(t *testing.T) {
 	if _, err := one.Git("push", road, "work"); err != nil {
 		t.Fatalf("push: %v", err)
 	}
-	err := releasePush(one, cfg, "v1", false, io.Discard, testCommit, testBuilt)
+	err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, testCommit, testBuilt)
 	if err == nil || !strings.Contains(err.Error(), "unstick first") {
 		t.Fatalf("want the unstick refusal, got %v", err)
 	}
@@ -301,7 +301,7 @@ func TestReleasePushRefusesWhileStuck(t *testing.T) {
 	if err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release after unstick: %v", err)
 	}
-	if err := releasePush(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
+	if err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release push after unstick: %v", err)
 	}
 	if main, _ := one.RemoteMain(dist); main == "" {
@@ -333,7 +333,7 @@ func TestReleasePushBehindTheSticker(t *testing.T) {
 	if _, err := two.Git("push", road, "work"); err != nil {
 		t.Fatalf("push: %v", err)
 	}
-	err := releasePush(one, cfg, "v1", false, io.Discard, testCommit, testBuilt)
+	err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, testCommit, testBuilt)
 	if err == nil ||
 		!strings.Contains(err.Error(), "pull or build first") {
 		t.Fatalf("want the merge refusal, got %v", err)

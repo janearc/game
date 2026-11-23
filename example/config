@@ -1,7 +1,7 @@
 # vim: set filetype=game:
 # game: an example ~/.config/game/config, the house vibes as a skeleton.
 # copy it, keep what you like, add what is yours: your author line for
-# the bounce, your public root, your word list for the sweep.
+# the sweep, your public root, your word list for the sweep.
 
 # the lint, as described. nothing described is no lint. a repository's
 # .game that describes any lint describes all of it, in place of this.
@@ -14,8 +14,8 @@ lint shout
 lint words hyperscaler enterprise-grade blazing-fast load-bearing
 # lint harden                     privilege and unsafe file handling
 
-# author   Your Name                 the bounce refuses this name in
-#                                    the third person
+# author   Your Name                 the sweep refuses this name in
+#                                    shipped files; hooks get $author
 # words    ~/.config/game/sweep.words one word per line the sweep refuses
 # exclude  spec-docs/                 left alone by the sweep; repeatable
 

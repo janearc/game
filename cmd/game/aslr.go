@@ -23,9 +23,22 @@ import (
 	"github.com/janearc/puzzlemouth/pzm"
 )
 
-// folderMode is the mode bin/ is made with: the owner writes, everyone
-// reads and enters.
-const folderMode = 0o755 // rwxr-xr-x, defined by sys/stat.h's bits
+// folderMode is the mode the folders game keeps under bin/ are made
+// with, bin/.cover, bin/stack and bin/include: the owner writes, the
+// group reads and enters, others have no way in.
+const folderMode = 0o750 // rwxr-x---, defined by sys/stat.h's bits
+
+// binMode is the mode bin/ itself is made with: the owner writes,
+// everyone reads and enters. A build's programs are run by other
+// accounts, a container's user on a bind mount or a CI runner.
+const binMode = 0o755 // rwxr-xr-x, defined by sys/stat.h's bits
+
+// makeBin makes bin/ under dir, if it is not there, with binMode. A
+// folder made under it by MkdirAll would otherwise make it first, with
+// its own mode.
+func makeBin(dir string) error {
+	return os.MkdirAll(filepath.Join(dir, "bin"), binMode)
+}
 
 // otool is the program game reads a Mach-O header from.
 const otool = "otool"
@@ -83,7 +96,7 @@ func aslrGo(dir string, args []string, by runner, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("aslr go: no cmd/ directory to build")
 	}
-	err = os.MkdirAll(filepath.Join(dir, "bin"), folderMode)
+	err = makeBin(dir)
 	if err != nil {
 		return err
 	}

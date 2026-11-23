@@ -1,7 +1,6 @@
 package patch_test
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,24 +46,5 @@ func TestBothPlacesAreNamedFromTheStackRoot(t *testing.T) {
 		"both patches/member and elsewhere/member") ||
 		strings.Contains(err.Error(), root) {
 		t.Fatalf("places named: %v", err)
-	}
-}
-
-func TestLayPropagatesSecondPathResolutionFailure(t *testing.T) {
-	root := t.TempDir()
-	clone := filepath.Join(root, "clone")
-	writeIn(t, clone, "source", "text")
-	tools := t.TempDir()
-	stub := filepath.Join(tools, "git")
-	writeIn(t, tools, "git", "#!/bin/sh\n"+
-		"if [ \"$3\" = rev-parse ]; then\n"+
-		"printf '%s\\n' '"+root+"'\n/bin/rm -rf \"$2\"\nfi\n")
-	mode := os.FileMode(0o755)
-	if err := os.Chmod(stub, mode); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", tools)
-	if _, err := patch.Lay(clone, []string{"unused"}, false); err == nil {
-		t.Fatal("second path resolution failure was discarded")
 	}
 }

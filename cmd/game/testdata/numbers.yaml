@@ -10,10 +10,10 @@ numbers:
     by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where the rule was written
 
   - name: release-check-asks
-    value: 4
-    says: the asks a release check makes, go env, gofmt, vet, and the test
+    value: 8
+    says: the asks a release check makes, go env, gofmt, vet, the four that key what check files (go env, go env of the build settings, go list, go env), and the test
     kind: picked
-    by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where the test was written
+    by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where the test was written; raised from 4 by game5 status, where check began to file results, then from 7 by game5 keys, where go's build settings became a key input
 
   - name: linted-wide-lines
     value: 3
@@ -158,3 +158,9 @@ numbers:
     says: the lint findings a stand-in member reports, more than none
     kind: picked
     by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a
+
+  - name: clock-seed
+    value: 123456789
+    says: the nanoseconds a still clock reads, which a sample with no seed given takes as its seed
+    kind: picked
+    by: picker, 2026-11-13, for the sample seed test

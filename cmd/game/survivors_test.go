@@ -13,26 +13,29 @@ import (
 	"github.com/janearc/game/internal/lint"
 )
 
-// TestSweepNamesTheHistoryItCouldNotRead: the error says the history.
-func TestSweepNamesTheHistoryItCouldNotRead(t *testing.T) {
+// TestSweepNamesTheRevisionItCouldNotRead: a revision that is not there
+// is refused, naming it. sweep reads the tree, never history.
+func TestSweepNamesTheRevisionItCouldNotRead(t *testing.T) {
 	t.Parallel()
 	work := repoAt(swept(t))
 	err := verbTo(t, "sweep", sweepVerb, work, blankConfig(), []string{"nowhere"},
 		&bytes.Buffer{})
-
-	if err == nil || !strings.HasPrefix(err.Error(),
-		"the history of nowhere: ") {
+	if err == nil || !strings.Contains(err.Error(), "nowhere") ||
+		strings.Contains(err.Error(), "history") {
 		t.Errorf("a revision that is not there: %v", err)
 	}
 }
 
-// TestSweepSaysNothingOfHistoryForARevisionThatIsThere: HEAD reads.
-func TestSweepSaysNothingOfHistoryForARevisionThatIsThere(t *testing.T) {
+// TestSweepNeverSpeaksOfHistory: HEAD reads, and nothing it says is about
+// history, which a release never carries.
+func TestSweepNeverSpeaksOfHistory(t *testing.T) {
 	t.Parallel()
 	work := repoAt(swept(t))
-	err := verbTo(t, "sweep", sweepVerb, work, blankConfig(), nil, &bytes.Buffer{})
-	if err != nil && strings.Contains(err.Error(), "the history of") {
-		t.Errorf("HEAD: %v", err)
+	var said bytes.Buffer
+	err := verbTo(t, "sweep", sweepVerb, work, blankConfig(), nil, &said)
+	if (err != nil && strings.Contains(err.Error(), "history")) ||
+		strings.Contains(said.String(), "(history)") {
+		t.Errorf("HEAD: %v, said %q", err, said.String())
 	}
 }
 

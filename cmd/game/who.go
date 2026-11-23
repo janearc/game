@@ -29,13 +29,19 @@ func whoVerb(here repo.Repo, cfg config.Config, _ pzm.Call) error {
 // commits on this branch were.
 func who(here repo.Repo, cfg config.Config, out io.Writer) error {
 	mine, held := cfg.Mine()
-	if !held || mine.Dist() == "" {
+	dists := mine.Dists()
+	if !held || count.None(len(dists)) {
 		fmt.Fprintln(
 			out,
 			"released: no dist in your config, so nothing to ask",
 		)
 	} else {
-		said, err := lastRelease(here, mine.Dist())
+		con := consoleOf(out)
+		dist, err := distOf(cfg, con)
+		if err != nil {
+			return err
+		}
+		said, err := lastRelease(here, dist)
 		if err != nil {
 			return err
 		}
@@ -70,7 +76,7 @@ func lastRelease(here repo.Repo, dist string) (string, error) {
 	if main == "" {
 		return "nothing on " + dist + " yet", nil
 	}
-	_, err = here.Git("fetch", "-q", dist, "refs/heads/main")
+	_, err = here.Git("fetch", "-q", "--", dist, "refs/heads/main")
 	if err != nil {
 		return "", err
 	}

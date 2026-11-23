@@ -72,10 +72,11 @@ func stackFixture(t *testing.T) (repo.Repo, string, []release.Member) {
 	own := filepath.Join(root, "own")
 	gitRepo(t, own, map[string]string{"README.md": "the stack\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitIn(t, root, "init", "-q", "--bare", dist)
+	gitIn(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	atA := filepath.Join(root, "a")
 	gitRepo(t, atA, map[string]string{
-		"go.mod":         "module example.com/a\n\ngo 1.25\n",
+		"go.mod": "module example.com/a\n\ngo 1.25\n\n" +
+			"toolchain go1.27.0\n",
 		"a.go":           "package a\n",
 		".game":          "name a\nexclude notes/\nsweep allow README.md paths\n",
 		"README.md":      "a: " + stackLeak + "\n",
@@ -123,7 +124,7 @@ func TestStackLaysMembersBesideTheRootAndWritesAWorkspace(t *testing.T) {
 		t.Errorf("files %v", files)
 	}
 	for _, line := range []string{
-		"go 1.26", "\t./a\n", "\t./b\n",
+		"go 1.26\n\ntoolchain go1.27.0\n", "\t./a\n", "\t./b\n",
 		"replace example.com/a v0.1.0 => ./a\n",
 	} {
 		if !strings.Contains(out.Work(), line) {
@@ -278,7 +279,7 @@ func stackOfModules(
 	own := filepath.Join(root, "own")
 	gitRepo(t, own, map[string]string{"README.md": "the stack\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitIn(t, root, "init", "-q", "--bare", dist)
+	gitIn(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	var members []release.Member
 	for _, name := range slices.Sorted(maps.Keys(mods)) {
 		at := filepath.Join(root, name)
@@ -289,12 +290,13 @@ func stackOfModules(
 }
 
 // the workspace takes what it needs from the members' go.mod files and
-// skips what it does not understand: the highest go directive, and a
-// replace for each version asked of a sibling in a block or on a line,
-// not one commented out, indirect or not a version.
+// skips what it does not understand: the highest go directive, the
+// highest toolchain line, and a replace for each version asked of a
+// sibling in a block or on a line, not one commented out, indirect or not
+// a version.
 func TestWorkspaceReadersTakeWhatTheyNeed(t *testing.T) {
 	t.Parallel()
-	asking := "module example.com/x\n\ngo 1.26\n\nrequire (\n" +
+	asking := "module example.com/x\n\ngo 1.26\n\ntoolchain go1.27.0\n\nrequire (\n" +
 		"\texample.com/a v0.1.0\n\texample.com/b v0.2.0 // indirect\n" +
 		"\t//gone v1.0.0\n\tbad\n)\n" +
 		"require example.com/c v0.3.0\nrequire example.com/d latest\n"
@@ -311,7 +313,7 @@ func TestWorkspaceReadersTakeWhatTheyNeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		"go 1.26\n", "\t./nopath\n",
+		"go 1.26\n\ntoolchain go1.27.0\n\nuse (", "\t./nopath\n",
 		"replace example.com/a v0.1.0 => ./a\n",
 		"replace example.com/b v0.2.0 => ./b\n",
 		"replace example.com/c v0.3.0 => ./c\n",
@@ -330,8 +332,52 @@ func TestWorkspaceReadersTakeWhatTheyNeed(t *testing.T) {
 	plain, err := stackOfModules(t, map[string]string{
 		"n": "module example.com/n\n",
 	})
-	if err != nil || !strings.Contains(plain.Work(), "go 1.25\n") {
+	if err != nil || !strings.Contains(plain.Work(), "go 1.25\n\nuse (\n") ||
+		strings.Contains(plain.Work(), "toolchain") {
 		t.Errorf("no member says a go: %v\n%s", err, plain.Work())
+	}
+}
+
+// the workspace names a toolchain only when the highest one a member
+// names is newer than the go line it writes, and compares them as go does:
+// go1.27.0 is above go1.9, and a toolchain no newer than the go line,
+// or one that is not a version, is left out.
+func TestWorkspaceNamesAToolchainOnlyWhenItIsNewer(t *testing.T) {
+	t.Parallel()
+	for name, each := range map[string]struct {
+		mods map[string]string
+		want string
+		not  string
+	}{
+		"the highest of several": {
+			mods: map[string]string{
+				"p": "module example.com/p\n\ngo 1.26.4\n\ntoolchain go1.27.0\n",
+				"q": "module example.com/q\n\ngo 1.26\n\ntoolchain go1.9\n",
+				"r": "module example.com/r\n\ngo 1.25\n\ntoolchain go1.26.9\n",
+			},
+			want: "go 1.26.4\n\ntoolchain go1.27.0\n\nuse (",
+		},
+		"no newer than the go line": {
+			mods: map[string]string{
+				"p": "module example.com/p\n\ngo 1.26.4\n\ntoolchain go1.26.4\n",
+				"q": "module example.com/q\n\ngo 1.26\n\ntoolchain go1.9\n",
+			},
+			want: "go 1.26.4\n\nuse (",
+			not:  "toolchain",
+		},
+		"not a version": {
+			mods: map[string]string{
+				"p": "module example.com/p\n\ngo 1.26\n\ntoolchain default\n",
+			},
+			want: "go 1.26\n\nuse (",
+			not:  "toolchain",
+		},
+	} {
+		out, err := stackOfModules(t, each.mods)
+		if err != nil || !strings.Contains(out.Work(), each.want) ||
+			each.not != "" && strings.Contains(out.Work(), each.not) {
+			t.Errorf("%s: %v\n%s", name, err, out.Work())
+		}
 	}
 }
 
@@ -367,6 +413,81 @@ func TestWorkIsSortedAndReplacesSiblings(t *testing.T) {
 	}
 }
 
+// placed is members of these names, with no ref or remote, as build
+// stack has them placed on disk.
+func placed(names ...string) []release.Member {
+	var members []release.Member
+	for _, name := range names {
+		members = append(members, release.Taken(name, "", "", false))
+	}
+	return members
+}
+
+// WorkFor reads the clones on disk as Stack reads trees: every tracked
+// go.mod, tracked or laid by a patch and so untracked, but not one git
+// ignores, the highest go and toolchain lines, a replace for each sibling
+// asked for by version, none for a member with no module; empty when no
+// member is a module, refused when two directories give one module.
+func TestWorkForReadsTheClonesOnDisk(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gitRepo(t, filepath.Join(dir, "a"), map[string]string{
+		"go.mod": "module example.com/a\n\ngo 1.25\n\n" +
+			"toolchain go1.27.0\n",
+		"sub/go.mod": "module example.com/a/sub\n\ngo 1.25\n",
+		".gitignore": "loose/\n",
+	})
+	loose := filepath.Join(dir, "a", "loose")
+	if err := os.MkdirAll(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := os.WriteFile(filepath.Join(loose, "go.mod"),
+		[]byte("module example.com/loose\n"), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRepo(t, filepath.Join(dir, "b"), map[string]string{
+		"go.mod": "module example.com/b\n\ngo 1.26\n\n" +
+			"require example.com/a v0.1.0\n",
+	})
+	gitRepo(t, filepath.Join(dir, "c"), map[string]string{"c.txt": "c\n"})
+	work, err := release.WorkFor(dir, placed("a", "b", "c"))
+	for _, line := range []string{"go 1.26\n\ntoolchain go1.27.0\n",
+		"use (\n\t./a\n\t./a/sub\n\t./b\n)\n",
+		"replace example.com/a v0.1.0 => ./a\n"} {
+		if err != nil || !strings.Contains(work, line) {
+			t.Errorf("%v: go.work lacks %q:\n%s", err, line, work)
+		}
+	}
+	if strings.Contains(work, "loose") || strings.Contains(work, "./c") {
+		t.Errorf("an ignored module, or a member with none:\n%s", work)
+	}
+	none, err := release.WorkFor(dir, placed("c"))
+	if err != nil || none != "" {
+		t.Errorf("no modules: %q, %v", none, err)
+	}
+}
+
+// the anti-test: a module two directories give is refused as release
+// refuses it, and a member that is not there is not skipped, since the
+// go.work would then be written over fewer than the stack has.
+func TestAntiWorkForRefusesWhatReleaseRefuses(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gitRepo(t, filepath.Join(dir, "a"), map[string]string{
+		"go.mod": "module example.com/a\n\ngo 1.25\n"})
+	gitRepo(t, filepath.Join(dir, "d"), map[string]string{
+		"go.mod": "module example.com/a\n\ngo 1.25\n"})
+	_, err := release.WorkFor(dir, placed("a", "d"))
+	if err == nil || !strings.Contains(err.Error(), "use a module twice") {
+		t.Errorf("a module twice: %v", err)
+	}
+	_, err = release.WorkFor(dir, placed("a", "gone"))
+	if err == nil || !strings.Contains(err.Error(), "gone: its modules") {
+		t.Errorf("a member that is not there: %v", err)
+	}
+}
+
 // a member's .game says what the stack's sweep leaves alone and what a
 // file may carry: its exclude lines and its sweep allow lines, whatever
 // the quotes. Files it says nothing of are held to the sweep.
@@ -387,7 +508,7 @@ func TestAMembersGameLinesReachTheSweep(t *testing.T) {
 	own := filepath.Join(root, "own")
 	gitRepo(t, own, map[string]string{"README.md": "the stack\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitIn(t, root, "init", "-q", "--bare", dist)
+	gitIn(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	at := filepath.Join(root, "m")
 	gitRepo(t, at, files)
 	members := []release.Member{release.Taken("m", "main", at, false)}

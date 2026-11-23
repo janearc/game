@@ -1,0 +1,8 @@
+# the members game is built with, in build order, and the branch each is
+# taken at: puzzlemouth, what every tool is built on; libninja and okapi,
+# which game's lint is to call. game build stack --from road builds them
+# from their roads; game release stack lays them beside game with a
+# go.work.
+puzzlemouth main
+libninja main
+okapi main

@@ -1,0 +1,5 @@
+# the file set is new and empty, so the next base is 1 and any negative
+# base asked for is the next one: -2 is -1, and +1 is the base a new
+# set starts at.
+parse: scanned := token.NewFileSet().AddFile(name, -1, len(src)) => scanned := token.NewFileSet().AddFile(name, +1, len(src)) :: the set is new, its next base is 1, and +1 is that base: the file is the same
+parse: scanned := token.NewFileSet().AddFile(name, -1, len(src)) => scanned := token.NewFileSet().AddFile(name, -2, len(src)) :: any base under zero means the next base, and the set is new: the file is the same

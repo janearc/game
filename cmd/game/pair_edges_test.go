@@ -195,21 +195,21 @@ func TestUnstickLeavesTheClaimWhenTheRoadRefuses(t *testing.T) {
 func TestStuckPushSaysWhatToDoFirst(t *testing.T) {
 	t.Parallel()
 	one, two, road, _ := stickyFixture(t)
-	err := stuckPush(unborn(t), cfgFor(t, "ada", road, ""))
+	err := stuckPush(unborn(t), cfgFor(t, "ada", road, ""), quiet)
 	if !has(err, "no branch to name") {
 		t.Errorf("no branch: %v", err)
 	}
-	if err := stuckPush(one, cfgFor(t, "ada", "", "d.git")); !has(err,
+	if err := stuckPush(one, cfgFor(t, "ada", "", "d.git"), quiet); !has(err,
 		"unstick first, then release again") {
 		t.Errorf("no road: %v", err)
 	}
 	nowhere := filepath.Join(t.TempDir(), "no.git")
-	if err := stuckPush(one, cfgFor(t, "ada", nowhere, "")); !has(err,
+	if err := stuckPush(one, cfgFor(t, "ada", nowhere, ""), quiet); !has(err,
 		"is not there") {
 		t.Errorf("a road not there: %v", err)
 	}
 	gone := cfgFor(t, "ada", t.TempDir(), "")
-	if err := stuckPush(one, gone); !has(err,
+	if err := stuckPush(one, gone, quiet); !has(err,
 		"stuck, and the road could not be read") {
 		t.Errorf("a road it cannot read: %v", err)
 	}
@@ -217,11 +217,11 @@ func TestStuckPushSaysWhatToDoFirst(t *testing.T) {
 	if _, err := one.Git("push", "-q", road, "work"); err != nil {
 		t.Fatal(err)
 	}
-	if err := stuckPush(two, cfgFor(t, "ada", road, "")); !has(err,
+	if err := stuckPush(two, cfgFor(t, "ada", road, ""), quiet); !has(err,
 		"pull or build first") {
 		t.Errorf("behind the road: %v", err)
 	}
-	if err := stuckPush(one, cfgFor(t, "ada", road, "")); !has(err,
+	if err := stuckPush(one, cfgFor(t, "ada", road, ""), quiet); !has(err,
 		"unstick first, then release again") {
 		t.Errorf("even with the road: %v", err)
 	}

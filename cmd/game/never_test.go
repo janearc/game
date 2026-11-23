@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/janearc/game/internal/repotest"
 	"github.com/janearc/game/internal/sweep"
 )
 
@@ -25,10 +26,16 @@ func testNeverWords() sweep.Never {
 
 // TestMain gives every test in this package a made-up never-word to
 // sweep with, since a test binary is built with none baked in, and a game
-// without never-words refuses to release.
+// without never-words refuses to release. The git the tests start runs
+// with its own maintenance off: it can write into a repository after a
+// test is done with it.
 func TestMain(suite *testing.M) {
 	if os.Getenv(asMain) == "1" {
+		stampedVersion = os.Getenv(asVersion)
 		main()
+	}
+	if err := repotest.QuietGit(); err != nil {
+		panic(err)
 	}
 	// pzm reads ~/.config/game/config for its own settings, so a test
 	// that reaches pzm must not reach the real one. the child above is given

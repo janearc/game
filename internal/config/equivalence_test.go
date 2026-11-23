@@ -38,7 +38,7 @@ func dumped(cfg config.Config) string {
 	allowed, set := cfg.CoverAllowed(), cfg.Set()
 	say("cover allowed", sortedPairs(allowed))
 	say("set", sortedPairs(set))
-	roads, dists := cfg.Remotes(false), cfg.Remotes(true)
+	roads, dists := joined(cfg.Remotes(false)), joined(cfg.Remotes(true))
 	say("road", sortedPairs(roads))
 	say("dist", sortedPairs(dists))
 	for _, member := range cfg.Stack() {
@@ -63,6 +63,16 @@ func dumped(cfg config.Config) string {
 		say("sweep", append([]string{file}, cfg.SweepAllow()[file]...))
 	}
 	return out.String()
+}
+
+// joined is each project's remotes as one string, in the order the block
+// says them, so a project with one reads as that one.
+func joined(remotes map[string][]string) map[string]string {
+	out := map[string]string{}
+	for name, urls := range remotes {
+		out[name] = strings.Join(urls, ",")
+	}
+	return out
 }
 
 // sortedPairs is a map as key=value strings, in key order.

@@ -13,7 +13,7 @@ func TestHardenFindsSetuidWithOthersExecute(t *testing.T) {
 	dir := t.TempDir()
 	writeGo(t, dir, "chmod.go", "package main\nimport \"os\"\n"+
 		"func f(){ os.Chmod(\"x\", 06001) }\n")
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestHardenLeavesLookalikePackagesAlone(t *testing.T) {
 		"func f(){ own.Command(\"sudo\"); own.Chmod(\"x\", 0666) }\n")
 	writeGo(t, dir, "plain.go", "package main\nimport \"os\"\n"+
 		"func g(){ os.Chmod(\"x\", 0001) }\n")
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestFindingsHaveSourceLineNumbers(t *testing.T) {
 	writeGo(t, dir, "privilege.go", "package main\nimport \"syscall\"\n"+
 		"func f() { syscall.Setuid(0) }\n"+
 		"func g() { syscall.Setgid(0) }\n")
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestRunAppliesGoHardening(t *testing.T) {
 	writeGo(t, dir, "setuid.go", "package main\nimport \"syscall\"\n"+
 		"func f(){ syscall.Setuid(0) }\n")
 	linter := described(t, config.Ruled("harden"))
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestWideCommentsAreFixesAndWideCodeIsLookedAt(t *testing.T) {
 	writeGo(t, dir, "wide.go", "package main\n// xxxxxxxxxxxxxxx\n"+
 		"func f(){ _ = \"xxxxxxxxxxxxx\" }\n")
 	linter := described(t, config.Ruled("width", "12"))
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}

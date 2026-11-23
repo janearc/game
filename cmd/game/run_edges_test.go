@@ -30,7 +30,8 @@ func TestTestsGivesGoWhatTheConfigAsks(t *testing.T) {
 		{count.One, []string{
 			"root: go list -f {{.ImportPath}} {{.TestImports}} " +
 				"{{.XTestImports}} ./...",
-			"root: go test x/a -rapid.checks=1",
+			"root: env RAPID_CHECKS=1 go test " +
+				"-ldflags=-X=game.rapidChecks=1 x/a",
 			"root: go test x/b x/c",
 		}},
 	} {
@@ -41,7 +42,8 @@ func TestTestsGivesGoWhatTheConfigAsks(t *testing.T) {
 		}}
 		var out bytes.Buffer
 		cfg := checking(t, each.checks)
-		if err := tests(work.Dir(), cfg, stand.run, &out); err != nil {
+		if err := tests(work.Dir(), cfg, stand.run, &out,
+			false); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(stand.said, each.want) {
@@ -66,10 +68,12 @@ func TestTestsRunsNoEmptyGroup(t *testing.T) {
 		"go list": "x/a [pgregory.net/rapid] []\n"}}
 	checks := countHeld(t, "some-checks")
 	cfg := checking(t, checks)
-	err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run, &bytes.Buffer{})
+	err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run,
+		&bytes.Buffer{}, false)
 	want := []string{"root: go list -f {{.ImportPath}} {{.TestImports}} " +
 		"{{.XTestImports}} ./...",
-		fmt.Sprintf("root: go test x/a -rapid.checks=%d", checks)}
+		fmt.Sprintf("root: env RAPID_CHECKS=%[1]d go test "+
+			"-ldflags=-X=game.rapidChecks=%[1]d x/a", checks)}
 	if err != nil || !reflect.DeepEqual(stand.said, want) {
 		t.Errorf("%v: asked %q", err, stand.said)
 	}
@@ -84,14 +88,15 @@ func TestTestsSaysWhatFailed(t *testing.T) {
 	cfg := checking(t, countHeld(t, "some-checks"))
 	stand := &asked{fail: "go list", gives: listing}
 	err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run,
-		&bytes.Buffer{})
+		&bytes.Buffer{}, false)
 	if err == nil || len(stand.said) != count.One {
 		t.Errorf("go list failed: %v, asked %q", err, stand.said)
 	}
 	for _, fail := range []string{"x/a", "x/b"} {
-		stand := &asked{fail: "go test " + fail, gives: listing}
+		// a package's own name: the rapid group's flags come before it
+		stand := &asked{fail: fail, gives: listing}
 		err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run,
-			&bytes.Buffer{})
+			&bytes.Buffer{}, false)
 		// the listing and both groups
 		asked := countHeld(t, "listed-and-two-groups")
 		if err == nil || !strings.Contains(err.Error(), fail) ||
@@ -126,7 +131,7 @@ func TestRunNamedRunsEachStepWhereItSays(t *testing.T) {
 	second := scripted(t, "echo \"$(pwd -P)|second\" >> "+heard)
 	cfg := gamed(t, "run other :: false", "run two sub :: ./say.sh a b",
 		"run two "+elsewhere+" :: "+second)
-	if err := runNamed(work, cfg, "two"); err != nil {
+	if err := runNamed(work, cfg, "two", nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(heard)
@@ -139,7 +144,7 @@ func TestRunNamedRunsEachStepWhereItSays(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("heard %q, want %q", got, want)
 	}
-	err = runNamed(work, cfg, "other")
+	err = runNamed(work, cfg, "other", nil)
 	if err == nil || !strings.HasPrefix(err.Error(), "run other: false: ") {
 		t.Errorf("a failed step: %v", err)
 	}
@@ -149,7 +154,7 @@ func TestRunNamedRunsEachStepWhereItSays(t *testing.T) {
 func TestRunNamedNamesTheRunsThereAre(t *testing.T) {
 	t.Parallel()
 	cfg := gamed(t, "run a :: true", "run b :: true")
-	err := runNamed(cleaned(t, "root", nil), cfg, "nope")
+	err := runNamed(cleaned(t, "root", nil), cfg, "nope", nil)
 	if err == nil ||
 		err.Error() != `no run called "nope"; described: a, b` {
 		t.Errorf("%v", err)
@@ -201,7 +206,7 @@ func TestRunNamedStopsAtTheFirstStepThatFails(t *testing.T) {
 	t.Parallel()
 	tree := cleaned(t, "root", nil)
 	cfg := gamed(t, "run two . :: false", "run two . :: touch later")
-	err := runNamed(tree, cfg, "two")
+	err := runNamed(tree, cfg, "two", nil)
 	if err == nil || !strings.Contains(err.Error(), "run two: false") {
 		t.Errorf("err %v, want the first step named", err)
 	}

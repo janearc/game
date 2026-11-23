@@ -127,7 +127,7 @@ func TestHardenOfKeepsTheRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(repoAt(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

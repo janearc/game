@@ -23,7 +23,7 @@ func stackOf(
 	own := filepath.Join(root, "own")
 	gitRepo(t, own, map[string]string{"README.md": "the stack\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitIn(t, root, "init", "-q", "--bare", dist)
+	gitIn(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	at := filepath.Join(root, name)
 	gitRepo(t, at, files)
 	members := []release.Member{release.Taken(name, "main", at, false)}

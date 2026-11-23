@@ -169,7 +169,7 @@ func TestAPlaceThatCannotBeMadeIsABrokenCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if broken := report.Broken(); len(broken) != count.One ||
-		!strings.HasPrefix(broken[count.First], "copying the tree: ") ||
+		!strings.HasPrefix(broken[count.First], "making the run's folders: ") ||
 		!strings.HasSuffix(broken[count.First], file+": not a directory") {
 		t.Errorf("broken %q", broken)
 	}

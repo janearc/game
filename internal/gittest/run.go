@@ -78,7 +78,11 @@ func (mem *Mem) answer(
 	case "write-tree":
 		out = mem.writeTree(indexOf(env))
 	case "ls-remote":
-		out = mem.lsRemote(args[operandWord])
+		remote := args[operandWord]
+		if remote == "--" && len(args) > operandWord+1 {
+			remote = args[operandWord+1]
+		}
+		out = mem.lsRemote(remote)
 	case "remote":
 		out = mem.remoteURL(last(args))
 	case "config":

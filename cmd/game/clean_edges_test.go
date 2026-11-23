@@ -26,6 +26,9 @@ func (stand *asked) run(dir, name string, args ...string) (string, error) {
 	line := filepath.Base(dir) + ": " + name + " " + strings.Join(args, " ")
 	stand.said = append(stand.said, line)
 	answer := ""
+	if strings.Contains(line, "go env GOFLAGS") {
+		answer = goSettings
+	}
 	for key, value := range stand.gives {
 		if strings.Contains(line, key) {
 			answer = value
@@ -41,7 +44,7 @@ func (stand *asked) run(dir, name string, args ...string) (string, error) {
 func cleaned(t *testing.T, name string, files map[string]string) repo.Repo {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), name)
-	gitAt(t, filepath.Dir(dir), "init", "-q", dir)
+	gitAt(t, filepath.Dir(dir), "init", "-q", "-b", "main", dir)
 	for file, body := range files {
 		write(t, filepath.Join(dir, file), body)
 	}

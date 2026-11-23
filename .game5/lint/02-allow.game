@@ -1,0 +1,4 @@
+allow README.md rows exclaim
+
+# her getting-started doc is written as she talks, and it says so.
+allow doc/getting-started.md paragraph exclaim words

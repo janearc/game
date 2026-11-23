@@ -3,12 +3,14 @@ package stack_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -308,12 +310,19 @@ func TestArtFindsTheMembersCard(t *testing.T) {
 		if card.want == "" {
 			shown = ""
 		}
-		if !strings.HasPrefix(out.String(), shown) ||
-			(card.want == "" && strings.HasPrefix(out.String(), "\n")) {
+		said := afterPlacing(out.String())
+		if !strings.HasPrefix(said, shown) ||
+			(card.want == "" && strings.HasPrefix(said, "\n")) {
 			t.Errorf("%s: said %q, want it to open with %q", card.name,
-				out.String(), shown)
+				said, shown)
 		}
 	}
+}
+
+// afterPlacing is what a build said once it had placed the member m,
+// which every member is before any is built: its card comes after.
+func afterPlacing(said string) string {
+	return strings.TrimPrefix(said, "stack m: in place\n")
 }
 
 // passing is a build that passes.
@@ -336,8 +345,9 @@ func TestACardClearsAScreenOnlyWhenTold(t *testing.T) {
 		if _, err := runBefore(t, context.Background(), options); err != nil {
 			t.Fatal(err)
 		}
-		cleared := strings.HasPrefix(out.String(), "\x1b[H\x1b[2Jcard\n\n")
-		plain := strings.HasPrefix(out.String(), "card\n\n")
+		said := afterPlacing(out.String())
+		cleared := strings.HasPrefix(said, "\x1b[H\x1b[2Jcard\n\n")
+		plain := strings.HasPrefix(said, "card\n\n")
 		if cleared != want || plain == want {
 			t.Errorf("clearing %v: said %q", clear, out.String())
 		}
@@ -450,7 +460,8 @@ func TestPlacedSaysWhyAMemberIsNotThere(t *testing.T) {
 }
 
 // TestRunMakesItsWorkDirectory: the work directory is made, open to its
-// owner and readable by others; one that cannot be made is an error.
+// owner and its group and closed to others; one that cannot be made is
+// an error.
 func TestRunMakesItsWorkDirectory(t *testing.T) {
 	t.Parallel()
 	work := filepath.Join(t.TempDir(), "work")
@@ -458,10 +469,10 @@ func TestRunMakesItsWorkDirectory(t *testing.T) {
 		made(nil, work, nil)); err != nil {
 		t.Fatal(err)
 	}
-	openDir := os.FileMode(0o755)
+	groupDir := underUmask(t, 0o750)
 	if info, err := os.Stat(work); err != nil ||
-		info.Mode().Perm() != openDir {
-		t.Errorf("the work directory: %v, %v, want %v", info, err, openDir)
+		info.Mode().Perm() != groupDir {
+		t.Errorf("the work directory: %v, %v, want %v", info, err, groupDir)
 	}
 	blocked := filepath.Join(t.TempDir(), "file")
 	openFile := os.FileMode(0o644)
@@ -550,6 +561,187 @@ echo '{"step":"build","state":"ok","count":7}'`: {"ok", int(held(t, "lint-counte
 		if got := ranOne(t, one); got != want {
 			t.Errorf("%s:\n%+v, want %+v", script, got, want)
 		}
+	}
+}
+
+// inPlaceAs is a member of this name already in the work directory, with
+// the .game that makes it one placed.
+func inPlaceAs(t *testing.T, work, name string) {
+	t.Helper()
+	at := filepath.Join(work, name)
+	if err := os.MkdirAll(at, os.FileMode(0o755)); err != nil {
+		t.Fatal(err)
+	}
+	game := []byte("name " + name + "\n")
+	err := os.WriteFile(filepath.Join(at, ".game"), game, os.FileMode(0o644))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// workspaced is a stack of the members a, c and b, which are in place
+// but for c, whose children say what they build when, and a workspace
+// that notes what it was given and how much was built by then.
+type workspaced struct {
+	mu     sync.Mutex
+	built  []string
+	placed []string
+	early  int
+	err    error
+}
+
+// child is the build of a member, which notes it ran.
+func (stand *workspaced) child(dir string) *exec.Cmd {
+	stand.mu.Lock()
+	defer stand.mu.Unlock()
+	stand.built = append(stand.built, filepath.Base(dir))
+	return passing(dir)
+}
+
+// write is the workspace: given the members placed, it notes them and
+// how many members had been built, and fails if it is to.
+func (stand *workspaced) write(placed []stack.Member) error {
+	stand.mu.Lock()
+	defer stand.mu.Unlock()
+	stand.early = len(stand.built)
+	for _, member := range placed {
+		stand.placed = append(stand.placed, member.Name())
+	}
+	return stand.err
+}
+
+// run is a stack of a, c and b built so, with this many at once, and
+// what it said and the table of its rows.
+func (stand *workspaced) run(t *testing.T, parallel int) (map[string]cell,
+	string, int) {
+	t.Helper()
+	work := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		inPlaceAs(t, work, name)
+	}
+	members := []stack.Member{stack.Named("a", ""),
+		stack.Named("c", ""), stack.Named("b", "")}
+	var out bytes.Buffer
+	options := made(members, work, stand.child).Trying(count.One).
+		InParallel(parallel).Joining(stand.write).Saying(&out)
+	rows, err := runBefore(t, context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tableOf(t, rows), out.String(), len(rows)
+}
+
+// TestTheWorkspaceIsGivenEveryMemberPlacedBeforeAnyBuild: the workspace
+// is written once every member is placed, over those that were, before
+// any child runs, one at a time or many at once. one it cannot write
+// builds no child in either case and says why. many at once, it fails
+// every member placed; one at a time, the run stops at the first row, so
+// only the first member's failure is seen.
+func TestTheWorkspaceIsGivenEveryMemberPlacedBeforeAnyBuild(t *testing.T) {
+	t.Parallel()
+	for _, parallel := range []int{count.One, count.Next(count.One)} {
+		stand := &workspaced{}
+		cells, _, rows := stand.run(t, parallel)
+		sort.Strings(stand.built)
+		if stand.early != count.Nothing ||
+			strings.Join(stand.placed, " ") != "a b" ||
+			cells["a"].result != "ok" ||
+			cells["c"].result != "failed at here" {
+			t.Errorf("%d at once: workspace after %d builds, over %v: %v",
+				parallel, stand.early, stand.placed, cells)
+		}
+		// one at a time stops at the failed c; many at once builds b too
+		wantBuilt, wantRows := "a b", count.Next(count.Next(count.One))
+		if parallel == count.One {
+			wantBuilt, wantRows = "a", count.Next(count.One)
+		}
+		if strings.Join(stand.built, " ") != wantBuilt || rows != wantRows {
+			t.Errorf("%d at once: built %v, %d rows", parallel,
+				stand.built, rows)
+		}
+	}
+	// what each case shows: one at a time stops at the first failed row,
+	// so only a's comes back and a, b and c show no more; many at once
+	// gives a row for every member, and each placed one, a and b, fails
+	// at the workspace while c, never placed, fails at here.
+	for _, parallel := range []int{count.One, count.Next(count.One)} {
+		stand := &workspaced{err: errors.New("twice")}
+		cells, said, rows := stand.run(t, parallel)
+		if len(stand.built) != count.Nothing ||
+			cells["a"].result != "failed at workspace" ||
+			!strings.Contains(said, "stack go.work: twice; each "+
+				"member placed fails\n") {
+			t.Errorf("%d at once: built %v: %v\n%s", parallel,
+				stand.built, cells, said)
+		}
+		if parallel == count.One && rows != count.One {
+			t.Errorf("one at a time went past a: %d rows: %v", rows, cells)
+		}
+		if parallel > count.One && (rows != 3 ||
+			cells["b"].result != "failed at workspace" ||
+			cells["c"].result != "failed at here") {
+			t.Errorf("many at once: %d rows: %v", rows, cells)
+		}
+	}
+}
+
+// the anti-test: with no workspace given, none is written, and a
+// member is built as before, after every member is placed.
+func TestAntiTheWorkspaceIsNotWrittenUnlessGiven(t *testing.T) {
+	t.Parallel()
+	stand := &workspaced{}
+	work := t.TempDir()
+	inPlaceAs(t, work, "a")
+	options := made([]stack.Member{stack.Named("a", "")}, work,
+		stand.child).Trying(count.One).Saying(io.Discard)
+	rows, err := runBefore(t, context.Background(), options)
+	if err != nil || len(rows) != count.One || len(stand.placed) != count.Nothing ||
+		len(stand.built) != count.One {
+		t.Errorf("%v: %d rows, workspace over %v, built %v", err, len(rows),
+			stand.placed, stand.built)
+	}
+}
+
+// TestRunKeepsTheCoverageOfACoverStepThatPassed: the statements a member's
+// tests ran, of all it has, are kept from a cover step that passed, and
+// from that step alone: not one that only began, not one that failed, and
+// not the counts another step carries.
+func TestRunKeepsTheCoverageOfACoverStepThatPassed(t *testing.T) {
+	t.Parallel()
+	for script, want := range map[string][2]int{
+		`echo '{"step":"cover","state":"start","covered":9,"statements":9}'
+echo '{"step":"cover","state":"ok","covered":3,"statements":4}'
+echo '{"step":"lint","state":"ok","covered":8,"statements":8}'`: {3, 4},
+		`echo '{"step":"cover","state":"start","covered":9,"statements":9}'
+echo '{"step":"lint","state":"ok","covered":8,"statements":8}'`: {0, 0},
+		`echo '{"step":"cover","state":"fail","covered":9,"statements":9}'
+exit 1`: {0, 0},
+	} {
+		options, _ := inPlace(t, scripted(script).child)
+		rows, err := runBefore(t, context.Background(), options.Trying(count.One))
+		if err != nil || len(rows) != count.One {
+			t.Fatalf("%s: %v, %d rows", script, err, len(rows))
+		}
+		got := [2]int{rows[count.First].Covered(), rows[count.First].Statements()}
+		if got != want {
+			t.Errorf("%s:\ncovered, of all: %v, want %v", script, got, want)
+		}
+	}
+}
+
+// the event a child writes for a cover step that passed carries its
+// counts, and says nothing of them when there are none.
+func TestCoveringIsACoverStepThatPassed(t *testing.T) {
+	t.Parallel()
+	made := stack.Covering(count.One, count.Next(count.One))
+	if made.Step != "cover" || made.State != "ok" ||
+		made.Covered != count.One || made.Statements != count.Next(count.One) {
+		t.Errorf("covering: %+v", made)
+	}
+	text, err := json.Marshal(stack.Happened("lint", "ok", "", "", count.Nothing))
+	if err != nil || strings.Contains(string(text), "covered") ||
+		strings.Contains(string(text), "statements") {
+		t.Errorf("an event with no counts says them: %s, %v", text, err)
 	}
 }
 

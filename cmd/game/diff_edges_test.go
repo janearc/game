@@ -19,7 +19,7 @@ import (
 func TestTellDiffSaysEachPart(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	tellDiff(&out, "x v1", release.NewDifference("", "", "", "", true, nil))
+	tellDiff(&out, "x v1", release.NewDifference("", "", "", "", true, nil, nil))
 	if want := "release diff x v1: dist already has this tree, so a " +
 		"release would change nothing\n"; out.String() != want {
 		t.Errorf("the same: %q", out.String())
@@ -33,7 +33,7 @@ func TestTellDiffSaysEachPart(t *testing.T) {
 		out.Reset()
 		tellDiff(&out, "x", release.NewDifference(tree, from, "a | 1 +",
 			"the patch\n", false,
-			[]sweep.Hit{sweep.Found("a never-word", "a")}))
+			[]sweep.Hit{sweep.Found("a never-word", "a")}, nil))
 		said := "release diff x: " + want + " -> " + repo.Short(tree) + "\n\n" +
 			" a | 1 +\nwould be refused: a never-word in a\n\nthe patch\n"
 		if out.String() != said {
@@ -170,5 +170,67 @@ func TestTreesSaysTheBlock(t *testing.T) {
 	if err := trees(work, cfgFor(t, "ada", "road.git", "dist.git"),
 		&bytes.Buffer{}); err == nil {
 		t.Error("a dist that could not be guarded was not an error")
+	}
+}
+
+// a diff names each working list the release left out, one line each,
+// under its first line, whether or not dist already has the tree.
+func TestTellDiffSaysWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	left := []string{"TODO.md", "a/b/remaining.txt"}
+	tellDiff(&out, "x",
+		release.NewDifference("", "", "", "", true, nil, left))
+	want := "release diff x: dist already has this tree, so a release " +
+		"would change nothing\n" +
+		"left out, a working list: TODO.md\n" +
+		"left out, a working list: a/b/remaining.txt\n"
+	if out.String() != want {
+		t.Errorf("the same: %q", out.String())
+	}
+	out.Reset()
+	first := []string{"TODO.md"}
+	tellDiff(&out, "x", release.NewDifference(fakeObject, "", "a | 1 +",
+		"p\n", false, nil, first))
+	want = "release diff x: an empty dist -> " + repo.Short(fakeObject) +
+		"\n\nleft out, a working list: TODO.md\n a | 1 +\n\np\n"
+	if out.String() != want {
+		t.Errorf("the other: %q", out.String())
+	}
+}
+
+// the anti-test: with nothing left out, nothing is said of it.
+func TestTellDiffSaysNothingWhenNothingWasLeftOut(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	tellDiff(&out, "x", release.NewDifference(fakeObject, "", "", "p\n",
+		false, nil, nil))
+	if strings.Contains(out.String(), "left out") {
+		t.Errorf("said %q", out.String())
+	}
+}
+
+// release diff, end to end, reports the working list it left out.
+func TestReleaseDiffReportsAWorkingList(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	one, _, road, dist := stickyFixture(t)
+	cfg := cfgFor(t, "ada", road, dist)
+	list := filepath.Join(one.Dir(), "TODO.md")
+	if err := os.WriteFile(list, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := one.Git("add", "TODO.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := one.Git("commit", "-q", "-m", "a list"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := releaseDiff(one, cfg, "v1", words(t), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(),
+		"left out, a working list: TODO.md\n") {
+		t.Errorf("said %q", out.String())
 	}
 }

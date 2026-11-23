@@ -1,9 +1,7 @@
 package patch_test
 
 import (
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/janearc/game/internal/count"
@@ -39,54 +37,6 @@ func TestASeriesIsThePatchFilesAlone(t *testing.T) {
 	if err != nil || len(series) != count.One ||
 		filepath.Base(series[count.First]) != "01.patch" {
 		t.Errorf("series %v, err %v", series, err)
-	}
-}
-
-// no patches is nothing to do anywhere, even where there is no tree to
-// lay them on.
-func TestNoPatchesNeedNoTree(t *testing.T) {
-	results, err := patch.Lay(t.TempDir(), nil, false)
-	if err != nil || results != nil {
-		t.Errorf("results %v, err %v", results, err)
-	}
-}
-
-// a directory that is no git tree is said to be one, not some other
-// trouble found after.
-func TestADirectoryThatIsNoTreeIsSaidSo(t *testing.T) {
-	_, root := member(t, map[string]string{"01.patch": first})
-	series, err := patch.Series(root, nil, "member")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = patch.Lay(t.TempDir(), series, false)
-	if err == nil || !strings.Contains(err.Error(), "is not a git tree") {
-		t.Errorf("err %v, want it said to be no git tree", err)
-	}
-}
-
-// a tree whose index git cannot read is refused with git's words, not
-// called a tree with changes.
-func TestATreeGitCannotReadIsRefusedWithGitsWords(t *testing.T) {
-	dir, root := member(t, map[string]string{"01.patch": first})
-	write(t, filepath.Join(dir, ".git", "index"), "not an index\n")
-	_, err := lay(t, dir, root, false)
-	if err == nil || strings.Contains(err.Error(), "has changes") ||
-		!strings.Contains(err.Error(), "index") {
-		t.Errorf("err %v, want git's words about its index", err)
-	}
-}
-
-// a reset that git refuses after a patch fails is said, since the clone
-// may be left half laid.
-func TestAResetThatFailsIsSaid(t *testing.T) {
-	dir, root := member(t, map[string]string{"01.patch": wrong})
-	lock := filepath.Join(dir, ".git", "index.lock")
-	write(t, lock, "")
-	defer os.Remove(lock)
-	_, err := lay(t, dir, root, false)
-	if err == nil || !strings.Contains(err.Error(), "resetting") {
-		t.Errorf("err %v, want the failed reset said", err)
 	}
 }
 

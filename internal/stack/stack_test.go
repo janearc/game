@@ -57,7 +57,12 @@ func bareRepo(
 }
 
 // gitIn runs git in dir, outside the package under test, stopping the
-// test on an error.
+// test on an error. the tests that build bare repositories with it run
+// the real git, which this project allows only with the reason
+// written beside it: they are the stack's end-to-end tests,
+// which run each member's build as a child process by design, and a
+// real clone is one process among those. clone's own words and its
+// retry are tested on a mocked git in clone_test.go.
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
@@ -330,7 +335,12 @@ func TestRunStopsAtTheFirstFailure(t *testing.T) {
 		stack.Named("three", ""),
 	}
 	var out bytes.Buffer
-	options := made(members, work, secondFails{}.child).
+	var built []string
+	recording := func(dir string) *exec.Cmd {
+		built = append(built, filepath.Base(dir))
+		return secondFails{}.child(dir)
+	}
+	options := made(members, work, recording).
 		Trying(count.One).
 		Saying(&out)
 	rows, err := runBefore(t, context.Background(), options)
@@ -344,7 +354,8 @@ func TestRunStopsAtTheFirstFailure(t *testing.T) {
 	if failed.Result() != "failed" {
 		t.Errorf("the second member is the one that failed: %+v", failed)
 	}
-	if strings.Contains(out.String(), "three") {
-		t.Error("the third member was reached after a failure")
+	// every member is placed first; the third is never built
+	if strings.Join(built, " ") != "one two" {
+		t.Errorf("built %v after a failure, want one two", built)
 	}
 }

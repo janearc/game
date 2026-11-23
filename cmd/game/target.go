@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,19 +20,28 @@ import (
 	"github.com/janearc/puzzlemouth/pzm"
 )
 
-// runVerb is game run NAME.
+// runVerb is game run NAME [-- ARGS...]. pzm takes the lone -- away, so
+// the words after the name are the application's, as pzm parsed them.
+// game has no second parser for them.
 func runVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
-	name, _, said := verbWord(call.Args())
+	name, extra, said := verbWord(call.Args())
 	if !said {
-		fmt.Fprintln(os.Stderr, "game: run wants a name: game run NAME")
+		fmt.Fprintln(os.Stderr,
+			"game: run wants a name: game run NAME [-- ARGS...]")
 		os.Exit(exitUsage)
 	}
-	return runNamed(here, cfg, name)
+	return runMeasured(here, cfg, name, extra, call.Value("measure"))
 }
 
-// ownerOnly is the mode a settings file is written with: the owner
-// alone reads and writes it, defined as 0600 in sys/stat.h's bits.
-const ownerOnly = 0o600
+// withExtra is a step's configured arguments and, for the run's last
+// step, the arguments given on the command line after them. It makes a
+// new list, so the stored configuration is never added to.
+func withExtra(rest, extra []string, last bool) []string {
+	if !last {
+		return rest
+	}
+	return slices.Concat(rest, extra)
+}
 
 // nicest is the nice level a target's steps run at: the lowest
 // priority nice defines, as its own docs give it.
@@ -86,22 +99,71 @@ func named(targets []config.Target, name string) (*config.Target, error) {
 	return nil, errors.New(strings.Join(names, ", "))
 }
 
+// preBuild is the target game runs before every build and check when
+// .game describes one: what must hold before anything is built, such as
+// a project's research data checked against its sources
+const preBuild = "pre-build"
+
+// beforeBuilding runs the repository's pre-build target, if it has one,
+// and a failure stops whatever was to follow.
+func beforeBuilding(here repo.Repo, cfg config.Config,
+	out io.Writer,
+) error {
+	if _, err := targetNamed(cfg, preBuild); err != nil {
+		return nil
+	}
+	return buildTarget(here, cfg, preBuild, out)
+}
+
 // buildTarget is game build NAME. it runs the target's steps in order, each
 // in its own directory, keeps the output in bin/NAME.log and shows its
 // steps and the log's tail on out.
 func buildTarget(here repo.Repo, cfg config.Config, name string,
-	out io.Writer) error {
+	out io.Writer,
+) error {
 	target, err := targetNamed(cfg, name)
 	if err != nil {
 		return err
 	}
-	os.MkdirAll(here.Path("bin"), folderMode)
-	logPath := here.Path("bin", name+".log")
-	logf, err := os.Create(logPath)
+	logName := name + ".log"
+	if !filepath.IsLocal(logName) {
+		return fmt.Errorf("build %s: target log must stay inside bin", name)
+	}
+	root, err := os.OpenRoot(here.Dir())
 	if err != nil {
 		return err
 	}
+	defer root.Close()
+	if err := root.MkdirAll("bin", binMode); err != nil {
+		return fmt.Errorf("build %s: make bin: %w", name, err)
+	}
+	logPath := here.Path("bin", logName)
+	logRel := filepath.Join("bin", logName)
+	old, statErr := root.Lstat(logRel)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("build %s: inspect log: %w", name, statErr)
+	}
+	if statErr == nil && old.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("build %s: log is a symbolic link", name)
+	}
+	var token [16]byte
+	_, _ = rand.Read(token[:])
+	temp := filepath.Join("bin", filepath.Dir(logName),
+		".game-log-"+hex.EncodeToString(token[:]))
+	logf, err := root.OpenFile(temp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return fmt.Errorf("build %s: create log: %w", name, err)
+	}
+	defer root.Remove(temp)
 	defer logf.Close()
+	if statErr == nil && old.Mode().IsRegular() {
+		if err := logf.Chmod(old.Mode().Perm()); err != nil {
+			return fmt.Errorf("build %s: protect log: %w", name, err)
+		}
+	}
+	if err := root.Rename(temp, logRel); err != nil {
+		return fmt.Errorf("build %s: place log: %w", name, err)
+	}
 	start := time.Now()
 	steps := target.Steps()
 	for i, step := range steps {
@@ -112,7 +174,7 @@ func buildTarget(here repo.Repo, cfg config.Config, name string,
 		fmt.Fprintf(logf, "== step %d, in %s: %s\n", at, step.Dir(),
 			said)
 		if err := runStep(here.Dir(), step, logf); err != nil {
-			tail(out, logPath, onFailure)
+			tailFile(out, logf, onFailure)
 			return fmt.Errorf(
 				"build %s: step %d failed after %s; "+
 					"the log is %s",
@@ -123,7 +185,7 @@ func buildTarget(here repo.Repo, cfg config.Config, name string,
 			)
 		}
 	}
-	tail(out, logPath, onSuccess)
+	tailFile(out, logf, onSuccess)
 	fmt.Fprintf(
 		out,
 		"build %s: done in %s; the log is %s\n",
@@ -136,19 +198,87 @@ func buildTarget(here repo.Repo, cfg config.Config, name string,
 
 // tail writes the last n lines of a file to out, after a build.
 func tail(out io.Writer, path string, last int) {
-	body, err := os.ReadFile(path)
+	if last <= 0 {
+		return
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return
 	}
-	text := strings.TrimRight(string(body), "\n")
-	lines := strings.Split(text, "\n")
-	if len(lines) > last {
-		lines = lines[len(lines)-last:]
-	}
-	for _, line := range lines {
-		fmt.Fprintln(out, "  "+line)
-	}
+	defer file.Close()
+	tailFile(out, file, last)
 }
+
+// tailFile reads from the already opened log, even if its path changes.
+func tailFile(out io.Writer, file *os.File, last int) {
+	if last <= 0 {
+		return
+	}
+	start, end, err := tailRange(file, last)
+	if err != nil {
+		return
+	}
+	// The trimmed text has at least one line, even when it is empty.
+	fmt.Fprint(out, "  ")
+	reader := io.NewSectionReader(file, start, end-start)
+	buffer := make([]byte, tailBlock)
+	for {
+		n, err := reader.Read(buffer)
+		part := buffer[:n]
+		for {
+			at := bytes.IndexByte(part, '\n')
+			if at < 0 {
+				break
+			}
+			_, _ = out.Write(part[:at+1])
+			fmt.Fprint(out, "  ")
+			part = part[at+1:]
+		}
+		_, _ = out.Write(part)
+		if err != nil {
+			break
+		}
+	}
+	fmt.Fprintln(out)
+}
+
+// tailRange finds the last lines without reading the whole log into memory.
+// end leaves off every trailing newline, just as strings.TrimRight did.
+func tailRange(file *os.File, last int) (start, end int64, err error) {
+	info, err := file.Stat()
+	if err != nil {
+		return 0, 0, err
+	}
+	buffer := make([]byte, tailBlock)
+	remaining := last
+	started := false
+	for pos := info.Size(); pos > 0; {
+		size := min(int64(len(buffer)), pos)
+		pos -= size
+		part := buffer[:int(size)]
+		if _, err := file.ReadAt(part, pos); err != nil {
+			return 0, 0, err
+		}
+		for at := len(part) - 1; at >= 0; at-- {
+			if !started {
+				if part[at] == '\n' {
+					continue
+				}
+				started = true
+				end = pos + int64(at) + 1
+			}
+			if part[at] == '\n' {
+				remaining--
+				if remaining == 0 {
+					return pos + int64(at) + 1, end, nil
+				}
+			}
+		}
+	}
+	return 0, end, nil
+}
+
+const tailBlock = 32 * 1024 // bytes read at once, even for very long lines
 
 // how much of a target's log is shown: twelve lines after a failure
 // and four after a success, as picked here.
@@ -158,11 +288,32 @@ const (
 )
 
 // runNamed runs a named run in your terminal, without tmux's variables.
-func runNamed(here repo.Repo, cfg config.Config, name string) error {
+// extra goes after the configured arguments of the run's last step; the
+// steps before it run as configured.
+func runNamed(here repo.Repo, cfg config.Config, name string,
+	extra []string,
+) error {
+	return runMeasured(here, cfg, name, extra, "")
+}
+
+// runMeasured optionally files a record of each direct child and its time.
+func runMeasured(here repo.Repo, cfg config.Config, name string,
+	extra []string, directory string,
+) error {
 	run, err := named(cfg.Runs(), name)
 	if err != nil {
 		return fmt.Errorf("no run called %q; described: %s", name, err)
 	}
+	var measure *runMeasure
+	if directory != "" {
+		measure, err = measureRun(directory, name)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "run measurement: %s\n", measure.file.Name())
+	}
+	outcome := "failed"
+	defer func() { measure.close(outcome) }()
 	var env []string
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TMUX=") ||
@@ -171,16 +322,24 @@ func runNamed(here repo.Repo, cfg config.Config, name string) error {
 		}
 		env = append(env, kv)
 	}
-	for _, step := range run.Steps() {
+	steps := run.Steps()
+	for at, step := range steps {
 		dir, prog, rest := resolved(here.Dir(), step)
-		cmd := exec.Command(prog, rest...)
+		last := at == count.Last(len(steps))
+		cmd := exec.Command(prog, withExtra(rest, extra, last)...)
 		cmd.Dir, cmd.Env = dir, env
 		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
 		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		stepNumber := count.Next(at)
+		measure.note(runRecord{Event: "step_begin", Step: stepNumber})
+		start := time.Now()
+		err := cmd.Run()
+		measure.stepResult(stepNumber, start, cmd, err)
+		if err != nil {
 			said := strings.Join(step.Args(), " ")
 			return fmt.Errorf("run %s: %s: %w", name, said, err)
 		}
 	}
+	outcome = "succeeded"
 	return nil
 }

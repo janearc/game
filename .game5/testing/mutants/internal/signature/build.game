@@ -1,0 +1,2 @@
+# BandOf: with no go the loop below is already the answer.
+BandOf: if count.None(dir.Code()) { return More } => if count.None(dir.Code()) { } :: with no go, edge*dir.Code() is zero and tenths is never under zero, so no edge is passed and the loop falls through to More; no caller can tell the early return from the fall-through.

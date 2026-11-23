@@ -3,6 +3,8 @@ package mutants_test
 import (
 	"context"
 	"github.com/janearc/game/internal/count"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"testing"
@@ -24,6 +26,9 @@ func waited(t *testing.T, hold bool) time.Duration {
 	t.Helper()
 	placed(t)
 	stub := stubGo(t)
+	// The test is about go test's output, not the cost of compiling Go's
+	// standard library into this run's empty cache.
+	stub.keep(t, "no-warm", "")
 	root := fixture(t, "")
 	stub.answer(t, count.One, "ok\n", count.Nothing)
 	if hold {
@@ -33,9 +38,10 @@ func waited(t *testing.T, hold bool) time.Duration {
 	}
 	files, _ := disk(t)
 	started := make(chan time.Time, count.One)
-	go startedWhenNoted(t, stub, wantPids, started)
+	if hold {
+		go startedWhenNoted(t, stub, wantPids, started)
+	}
 	only := regexp.MustCompile(`tiny\.go:Hello`)
-	begun := time.Now()
 	opts := askFor(count.One, secondsHeld(t, "test-timeout-seconds"))
 	_, err := runBefore(t, context.Background(), root,
 		opts.OnlyWhere(only).Writing(files))
@@ -44,28 +50,41 @@ func waited(t *testing.T, hold bool) time.Duration {
 		t.Fatal(err)
 	}
 	if !hold {
-		return returned.Sub(begun)
+		// The stub writes this immediately before it exits, so its time
+		// excludes discovery and warmup and cannot follow the run's return.
+		info, err := os.Stat(filepath.Join(stub.dir, "finished.2"))
+		if err != nil {
+			t.Fatalf("the mutant test did not finish: %v", err)
+		}
+		if info.ModTime().After(returned) {
+			t.Fatal("the mutant's exit marker is later than the run")
+		}
+		return returned.Sub(info.ModTime())
 	}
 	select {
 	case noted := <-started:
 		return returned.Sub(noted)
-	case <-time.After(standEvery):
-		t.Fatal("the stand-in never left a child holding its output")
+	case <-time.After(byTheSecond):
+		t.Fatal("the stand-in never reached the mutant test")
 	}
 	return count.Nothing
 }
 
 // TestAGoTestThatLeavesItsOutputHeldIsLetGoOfAfterFiveSeconds: not before
-// five and not after.
+// five, and before the child holding the output lets go of it by itself.
+// That the delay is five and not six is held by value, in
+// waitdelay_internal_test.go: a clock on a loaded machine cannot say.
 func TestAGoTestThatLeavesItsOutputHeldIsLetGoOfAfterFiveSeconds(t *testing.T) {
 	took := waited(t, true)
 	delay := secondsHeld(t, "wait-delay-seconds")
+	hold := secondsHeld(t, "wait-delay-hold-seconds")
 	slack := millisHeld(t, "wait-delay-slack-millis")
 	if took < delay-slack {
 		t.Errorf("let go of after %v, before the %v it is given", took, delay)
 	}
-	if took > delay+slack {
-		t.Errorf("let go of after %v, past the %v it is given", took, delay)
+	if took > hold-slack {
+		t.Errorf("let go of after %v, as late as the %v the output is held",
+			took, hold)
 	}
 }
 

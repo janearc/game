@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/janearc/game/internal/repo"
+	"go.uber.org/mock/gomock"
 	"pgregory.net/rapid"
 )
 
@@ -42,6 +43,18 @@ func TestElsewhereReadsAUrlAsGitDoes(t *testing.T) {
 		if got := repo.Elsewhere(url); got != want {
 			t.Errorf("Elsewhere(%q) = %v, want %v", url, got, want)
 		}
+	}
+}
+
+// TestLeavesChecksEveryPushURL: every destination of a remote must stay
+// local for its push to be treated as local.
+func TestLeavesChecksEveryPushURL(t *testing.T) {
+	git := NewMockRunner(gomock.NewController(t))
+	git.EXPECT().Run("/work", "", nil,
+		[]string{"remote", "get-url", "--push", "--all", "--", "dist"}).
+		Return("/local/dist.git\nhttps://example.invalid/dist.git\n", nil)
+	if !repo.At("/work", git).Leaves("dist") {
+		t.Fatal("a second push URL leaves this machine")
 	}
 }
 

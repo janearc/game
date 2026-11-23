@@ -1,0 +1,1 @@
+costs: lines.Buffer(nil, len(printed)+1) => lines.Buffer(nil, len(printed)+2) :: the buffer is only ever needed as large as the whole of what was printed and its end, one more than that; one more again is never filled, and no line is read differently

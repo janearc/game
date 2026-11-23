@@ -57,29 +57,30 @@ func TestLeastRunFirstOrdersByShareThenByPath(t *testing.T) {
 	}
 }
 
-// TestCoverGoWithABinThatIsAFileRunsNothing: a bin/ that cannot hold the
-// profile's folder is the error of making it, before any test is run.
-func TestCoverGoWithABinThatIsAFileRunsNothing(t *testing.T) {
+// TestMeasuredTestsWithABinThatIsAFileRunNothing: a bin/ that cannot hold
+// the profile's folder is the error of making it, before any test is run.
+func TestMeasuredTestsWithABinThatIsAFileRunNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "bin"), "a file\n")
 	commands := notRun(t)
 	var out bytes.Buffer
-	err := coverGo(dir, commands, &out)
+	err := tests(dir, blankConfig(), commands, &out, true)
 	if err == nil || count.Positive(out.Len()) {
 		t.Errorf("bin that is a file: %v, said %q", err, out.String())
 	}
 }
 
-// TestCoverGoRunsTheTestsWhenTheProfileFolderIsMade: the anti-test: with
-// a bin/ that is a folder the tests are asked for.
-func TestCoverGoRunsTheTestsWhenTheProfileFolderIsMade(t *testing.T) {
+// TestMeasuredTestsRunOnceWithAProfile: the anti-test: with a bin/ that
+// is a folder the tests are asked for, once, with the group's profile,
+// and not with -count=1.
+func TestMeasuredTestsRunOnceWithAProfile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	commands := runs(t, ranStep{dir: dir, name: "go",
-		args: []string{"test", "-count=1", "-coverprofile=" + goProfile,
+		args: []string{"test", "-coverprofile=" + goFolder + "/go-plain.out",
 			"./..."}, err: os.ErrPermission})
-	err := coverGo(dir, commands, &bytes.Buffer{})
+	err := tests(dir, blankConfig(), commands, &bytes.Buffer{}, true)
 	if !errors.Is(err, os.ErrPermission) {
 		t.Errorf("tests that fail: %v", err)
 	}

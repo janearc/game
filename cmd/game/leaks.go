@@ -51,7 +51,7 @@ func leaksGo(dir string, args []string, by runner, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("leaks go: no cmd/ directory to build")
 	}
-	err = os.MkdirAll(filepath.Join(dir, "bin"), folderMode)
+	err = makeBin(dir)
 	if err != nil {
 		return err
 	}

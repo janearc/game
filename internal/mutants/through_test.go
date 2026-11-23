@@ -224,9 +224,10 @@ func TestARunTakesWhatGoListsAndLeavesWhatGoSkips(t *testing.T) {
 }
 
 // askFor is a run of that many workers, each mutant given that long, with
-// the clock, the quiet and the disk a run is given.
+// the clock, the quiet and the disk a run is given. Contained Go commands
+// honor the test runner's processor limit when one was set.
 func askFor(workers int, timeout time.Duration) mutants.Options {
-	return mutants.Ask(workers, timeout).Nowed(time.Now).
+	return mutants.Ask(workers, timeout).Holding(os.Getenv("GOMAXPROCS")).Nowed(time.Now).
 		QuietAfter(quiet).Writing(mutants.Disk())
 }
 
@@ -243,14 +244,20 @@ func runWith(
 }
 
 // runBefore is mutants.Run, which ends the test binary when it has not
-// come back in the time a run here is given. a run that never ends would
-// hold every test after it, so it runs apart from the test.
+// come back in the time a run here is given, run-bound-seconds. a run that
+// never ends would hold every test after it, so it runs apart from the
+// test.
+//
+// the bound is for a hang and not for a slow machine: a run is several
+// real go builds and tests, which take seconds alone and many times
+// that when the machine is loaded. a mutant's own timeout is
+// test-timeout-seconds, and is not this.
 func runBefore(t *testing.T, ctx context.Context, root string,
 	opts mutants.Options) (mutants.Report, error) {
 	t.Helper()
 	back := make(chan runCame, count.One)
 	go sendRun(ctx, root, opts, back)
-	limit := secondsHeld(t, "test-timeout-seconds")
+	limit := secondsHeld(t, "run-bound-seconds")
 	select {
 	case got := <-back:
 		return got.report, got.err
@@ -607,7 +614,7 @@ func TestACopyThatFailsLeavesNothingBehind(t *testing.T) {
 	whole := fixture(t, "")
 	report = runWith(t, whole, quick(t), files)
 	if broken := report.Broken(); len(broken) != count.One ||
-		!strings.HasPrefix(broken[count.First], "copying the tree: ") {
+		!strings.HasPrefix(broken[count.First], "making the run's folders: ") {
 		t.Errorf("trees with nowhere to go: %q", broken)
 	}
 }

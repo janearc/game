@@ -1,0 +1,19 @@
+# vim: set filetype=game:
+# game: this repository
+#
+# name says which project this is. your game config,
+# ~/.config/game/config, has a block for it that says where its road and
+# dist are. this file never names a remote; with no block, game builds
+# here and pushes nowhere.
+#
+# game's dist is janearc/game rather than a -dist, because game recognize game.
+name game
+
+# property tests, in the packages whose tests import rapid, run under
+# game check with this many checks each.
+rapid checks 1000
+
+# how long one package's tests may run before go test ends them. it is
+# a bound for a hang and not for a slow machine: go's own ten minutes
+# is short for the two largest packages on a small one.
+timeout 1h

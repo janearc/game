@@ -69,8 +69,8 @@ type ownPatch struct{ file, object string }
 // series is a member's patches in the stack's own commit. they're the
 // *.patch files in patches/NAME or in NAME under a directory .game names.
 //
-// they're read from HEAD, not the index. the index also holds the members
-// laid so far, and a member's own files are never the stack's patches.
+// they're read from the source commit, not the index. the index also
+// holds the members laid so far; their files are never the stack's patches.
 //
 // two places for one member are refused, as game patch refuses them: the
 // places and the refusal are internal/patch's.
@@ -80,7 +80,7 @@ func (lay *layout) series(here repo.Repo, name string) ([]ownPatch, error) {
 	for _, dir := range patch.Places(lay.patches, name) {
 		// -z, so a name git would quote, as it does one with an
 		// accent in it, comes as committed and is laid like any other
-		listed, err := here.Git("ls-tree", "-r", "-z", "HEAD", "--",
+		listed, err := here.Git("ls-tree", "-r", "-z", lay.revision, "--",
 			dir+"/")
 		if err != nil {
 			return nil, fmt.Errorf("the stack's commit: %w", err)

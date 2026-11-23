@@ -127,12 +127,13 @@ func write(t *testing.T, root, rel, text string) {
 	}
 }
 
-// quick is a run that finishes fast enough for a test.
+// quick is a run that finishes fast enough for a test. Its contained Go
+// commands honor the test runner's processor limit when one was set.
 func quick(t *testing.T) mutants.Options {
 	t.Helper()
 	workers := int(held(t, "test-workers"))
 	timeout := secondsHeld(t, "test-timeout-seconds")
-	return mutants.Ask(workers, timeout).Nowed(time.Now).
+	return mutants.Ask(workers, timeout).Holding(os.Getenv("GOMAXPROCS")).Nowed(time.Now).
 		QuietAfter(quiet).Writing(mutants.Disk())
 }
 

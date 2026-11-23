@@ -93,7 +93,7 @@ func TestPushOfWhatIsThereSkipsTheMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	pushes := recordingGit(t)
-	main := "push --atomic " + dist + " " + prepared.Commit() + ":refs/heads/main"
+	main := prepared.Commit() + ":refs/heads/main"
 	if _, err := release.Push(work, options); err != nil {
 		t.Fatalf("the first push: %v", err)
 	}
@@ -231,7 +231,7 @@ func (shut shutDir) reopen() {
 
 // TestPushRefusesATagItCannotMake: a tag this repository cannot write is
 // git's error about the tag, not a later one about sending it.
-func TestPushRefusesATagItCannotMake(t *testing.T) {
+func TestPushDoesNotNeedWritableLocalTagDirectory(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == rootUID {
 		t.Skip("root writes through a read-only directory")
@@ -248,9 +248,11 @@ func TestPushRefusesATagItCannotMake(t *testing.T) {
 	}
 	openDir := os.FileMode(0o755)
 	t.Cleanup(shutDir{dir: tags, open: openDir}.reopen)
-	if _, err := release.Push(work, options); err == nil ||
-		!strings.Contains(err.Error(), "git tag") {
-		t.Errorf("%v, want git's refusal to make the tag", err)
+	if _, err := release.Push(work, options); err != nil {
+		t.Errorf("private tag should not need local tags: %v", err)
+	}
+	if tags, _ := work.Git("tag", "-l"); tags != "" {
+		t.Errorf("local tag was written: %q", tags)
 	}
 }
 

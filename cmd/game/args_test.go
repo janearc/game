@@ -122,15 +122,6 @@ func argsHardenBy(t *testing.T, dir string, args []string, by runner,
 	return harden(dir, call.Args(), by, out)
 }
 
-func argsCoverBy(t *testing.T, dir string, args []string, by runner,
-	out io.Writer) error {
-	call, err := parsedCall("cover", args)
-	if err != nil {
-		return err
-	}
-	return cover(dir, call.Args(), call.On("html"), by, out)
-}
-
 func argsLeaksBy(t *testing.T, dir string, args []string, by runner,
 	out io.Writer) error {
 	call, err := parsedCall("leaks", args)

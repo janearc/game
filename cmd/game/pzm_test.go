@@ -169,7 +169,21 @@ func TestPzmDryRunWritesNothing(t *testing.T) {
 		if !described.facts.WritesAnything() {
 			continue
 		}
+		// convert says each file it would write, which wants a .game;
+		// TestConvertVerbDryRunWritesNothing holds it to writing none
+		if described.name == "convert" {
+			continue
+		}
+		// ready is a preview already and says so, not "would run";
+		// TestReadyHelpAndDryRunExplainThePreview holds what it says
+		if described.name == "ready" {
+			continue
+		}
 		args := []string{described.name, "--dry-run"}
+		if described.name == "release" {
+			// release wants a tag, and refuses a dry run without one
+			args = []string{"release", "v1", "--dry-run"}
+		}
 		var out, errs bytes.Buffer
 		code := runPzm(args, t.TempDir(), t.TempDir(), t.TempDir(),
 			strings.NewReader(""), &out, &errs)

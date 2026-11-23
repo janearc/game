@@ -9,6 +9,12 @@ numbers:
     kind: picked
     by: picker recorded in this file at c262418d8b9118725c39fe3b5a050e6ab834795a, where the quick options were written
 
+  - name: run-bound-seconds
+    value: 300
+    says: how long a whole run over a fixture may take in the tests before the test binary is ended for a hang, five minutes, ten times a mutant's timeout, so a machine at a load of forty is slow and not hung
+    kind: picked
+    by: picker, 2026-11-13, after TestACensusSaysNoSample passed its thirty second bound at a load of 43
+
   - name: test-timeout-seconds
     value: 30
     says: how long a mutant's tests may run in the tests, long enough for the tiny fixture on a loaded machine
@@ -155,12 +161,66 @@ numbers:
 
   - name: wait-delay-hold-seconds
     value: 8
-    says: how long the stand-in's child holds the output open, past the delay and past a delay of six, so a longer delay is seen
+    says: how long the stand-in's child holds the output open, three seconds past the delay, so a run let go of at the delay is told from one that waited for the child, on a slow machine too
     kind: picked
     by: picker, 2026-10-26, for the held waitDelay test
 
   - name: wait-delay-slack-millis
     value: 500
-    says: how far from the delay the wait may land, wide enough for a loaded machine and narrower than the one second between five and six
+    says: how far before the delay the wait may land, and how far before the end of the hold it must; five against six is held by value, not by this
     kind: picked
     by: picker, 2026-10-26, for the held waitDelay test
+
+  - name: sample-seed
+    value: 7
+    says: the seed the sampled runs are drawn from, any seed, held so a failing run can be made again
+    kind: picked
+    by: picker, 2026-11-13, for the sampled-run tests
+
+  - name: sample-other-seed
+    value: 11
+    says: a second seed, one whose draw over tiny starts in another function than sample-seed's, so the runs differ
+    kind: picked
+    by: picker, 2026-11-13, found by running the two seeds over tiny
+
+  - name: sample-wide-points
+    value: 100
+    says: an interval of a hundred points either way, which any first score is within, so the sample stops at the first
+    kind: picked
+    by: picker, 2026-11-13, as the brief asks
+
+  - name: sample-narrow-points
+    value: 0.000001
+    says: an interval so narrow no partial run of tiny meets it, so the sample runs every mutant
+    kind: picked
+    by: picker, 2026-11-13, for the sampled-run tests
+
+  - name: drawn-most-packages
+    value: 4
+    says: the most packages a drawn set of kept mutants spreads over in the pace properties
+    kind: picked
+    by: picker, 2026-11-13, for the pace property tests
+
+  - name: drawn-most-workers
+    value: 5
+    says: the most workers a drawn run has in the pace properties, so several mutants are out at once
+    kind: picked
+    by: picker, 2026-11-13, for the pace property tests
+
+  - name: drawn-most-took-millis
+    value: 3000
+    says: the longest a drawn mutant takes in the pace properties, in milliseconds, against a drawn budget of seconds
+    kind: picked
+    by: picker, 2026-11-13, for the pace property tests
+
+  - name: drawn-most-budget-seconds
+    value: 6
+    says: the most seconds a drawn sample may spend in the pace properties, so a budget stop is met
+    kind: picked
+    by: picker, 2026-11-13, for the pace property tests
+
+  - name: drawn-widest-points
+    value: 50
+    says: the widest interval a drawn sample asks for in the pace properties, in points either way
+    kind: picked
+    by: picker, 2026-11-13, for the pace property tests

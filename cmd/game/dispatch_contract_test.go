@@ -61,7 +61,7 @@ func TestReadOnlyDispatchHandlersAreWired(t *testing.T) {
 	}
 	// a tree with no go.mod has nothing for check to run, so the real
 	// runner it is given is never started.
-	if err := viaPzm(t, "check", withoutWords(running(check)), work, cfg,
+	if err := viaPzm(t, "check", checkVerb, work, cfg,
 		nil); err != nil {
 		t.Fatal(err)
 	}

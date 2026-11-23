@@ -57,7 +57,7 @@ func fixture(t *testing.T) (repo.Repo, string) {
 	}
 	gitIn(t, priv, "add", "b.txt")
 	gitIn(t, priv, "commit", "-q", "-m", "two")
-	gitIn(t, dir, "init", "-q", "--bare", pub)
+	gitIn(t, dir, "init", "-q", "-b", "main", "--bare", pub)
 	return repoAt(priv), pub
 }
 
@@ -577,3 +577,25 @@ func TestASubmoduleIsRefusedWhereValuesAreSought(t *testing.T) {
 // fanout is where a loose object's directory name ends in its hash: two
 // characters, defined by git's object store.
 const fanout = 2
+
+// Sweep exclusions do not exempt settings, and sweep findings come first.
+func TestReleaseChecksSettingsInsideSweepExclusions(t *testing.T) {
+	t.Parallel()
+	work, dist := fixture(t)
+	for name, body := range map[string]string{
+		"excluded.txt": "secret-value /Us" + "ers/a\n",
+		"visible.txt":  "secret-value /Us" + "ers/b\n",
+	} {
+		if err := os.WriteFile(work.Path(name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitOn(t, work, "add", "excluded.txt", "visible.txt")
+	gitIn(t, work.Dir(), "commit", "-q", "-m", "findings")
+	opts := release.For("x", dist, "v1").Swept(sworn, []string{"excluded.txt"}, nil).Refusing([]string{"secret-value"})
+	_, err := release.Prepare(work, opts)
+	want := "refused: machine paths in visible.txt; a setting's value in excluded.txt; a setting's value in visible.txt"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}

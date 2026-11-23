@@ -259,7 +259,7 @@ func TestLaidRefusesWhatDoesNotLand(t *testing.T) {
 		work, _ := patched(t, patches)
 		clone := freshTree(t, "clone",
 			map[string]string{"f": "a\nb\nc\n"})
-		lay := laid(work.Dir(), nil)
+		lay := laid(work, nil)
 		if laidCount, err := lay(member, clone.Dir()); err == nil {
 			t.Errorf("%s: laid %d", name, laidCount)
 		}

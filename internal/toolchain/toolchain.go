@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"go/version"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/janearc/game/internal/count"
@@ -22,7 +21,20 @@ func Explain(dir, ours string, err error) error {
 	if err == nil || !version.IsValid(ours) {
 		return err
 	}
-	theirs := wants(dir)
+	root, openErr := os.OpenRoot(dir)
+	if openErr != nil {
+		return err
+	}
+	defer root.Close()
+	return ExplainRoot(root, ours, err)
+}
+
+// ExplainRoot uses the caller's already-open repository root.
+func ExplainRoot(root *os.Root, ours string, err error) error {
+	if err == nil || !version.IsValid(ours) {
+		return err
+	}
+	theirs := wants(root)
 	if theirs == "" || !newer(theirs, ours) {
 		return err
 	}
@@ -40,8 +52,8 @@ func newer(one, other string) bool {
 
 // wants is the newest go the go.mod at dir asks for, from its go and
 // toolchain lines, as go1.N.M; empty without a go.mod or either line.
-func wants(dir string) string {
-	body, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+func wants(root *os.Root) string {
+	body, err := root.ReadFile("go.mod")
 	if err != nil {
 		return ""
 	}

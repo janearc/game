@@ -11,10 +11,10 @@ import (
 	"github.com/janearc/puzzlemouth/pzm"
 )
 
-// sweepVerb is game sweep [REV]. it checks the history for trailers and the
-// tree at HEAD or REV for the fixed patterns, the never-words and the
-// author. with no never-words it never reports clean. each hit is said on
-// the call's output.
+// sweepVerb is game sweep [REV]: the tree at HEAD or REV, for the fixed
+// patterns, the never-words and the author, never the history, since a
+// release is one flat commit. with no never-words it never reports clean.
+// each hit is said on the call's output.
 func sweepVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	args, out, never := call.Args(), call.Out(), neverWords()
 	rev := "HEAD"
@@ -26,21 +26,18 @@ func sweepVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 			"would read it as an option, not a revision; "+
 			"game sweep --help says what sweep takes", rev)
 	}
-	hits, err := sweep.History(here, rev)
-	if err != nil {
-		return fmt.Errorf("the history of %s: %w", rev, err)
-	}
-	treeHits, err := sweep.Tree(
+	hits, err := sweep.TreeAndExcept(
 		here,
 		rev,
 		never,
 		cfg.Author(),
 		cfg.SweepAllow(),
+		nil,
+		cfg.ExcludeExact(),
 		cfg.Exclude()...)
 	if err != nil {
 		return err
 	}
-	hits = append(hits, treeHits...)
 	for _, hit := range hits {
 		fmt.Fprintf(out, "sweep: %s\n", hit)
 	}

@@ -17,8 +17,18 @@ import (
 func TestCheckAsksGofmtVetAndTestsInTurn(t *testing.T) {
 	t.Parallel()
 	module := map[string]string{"go.mod": "module x\n"}
-	all := []string{"root: go env GOROOT", "root: gofmt -l .",
-		"root: go vet ./...", "root: go test ./..."}
+	// the keys of what check files are made before the tests run
+	keyed := "root: go list -deps -test -json=ImportPath,ForTest," +
+		"DepOnly,Dir,Deps,Module,GoFiles,CgoFiles,CFiles,CXXFiles," +
+		"MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles," +
+		"SysoFiles,TestGoFiles,XTestGoFiles,EmbedFiles," +
+		"TestEmbedFiles,XTestEmbedFiles,TestImports,XTestImports ./..."
+	settings := "root: go env GOFLAGS GOOS GOARCH CGO_ENABLED " +
+		"GOEXPERIMENT GO386 GOAMD64 GOARM GOARM64 GOMIPS GOMIPS64 " +
+		"GOPPC64 GORISCV64 GOWASM"
+	all := []string{"root: go env GOROOT", "root: gofmt -l -w .",
+		"root: go vet ./...", "root: go env GOVERSION", settings, keyed,
+		"root: go env GOVERSION", "root: go test ./..."}
 	for _, each := range []struct {
 		name  string
 		stand *asked
@@ -26,10 +36,10 @@ func TestCheckAsksGofmtVetAndTestsInTurn(t *testing.T) {
 		err   string
 	}{
 		{"all pass", &asked{}, "", ""},
+		// gofmt formats what it names, and the check goes on
 		{"gofmt has words", &asked{gives: map[string]string{
-			"gofmt": "a.go\nb.go\n"}}, "root: gofmt -l .",
-			"gofmt would change: a.go b.go"},
-		{"gofmt fails", &asked{fail: "gofmt"}, "root: gofmt -l .",
+			"gofmt": "a.go\nb.go\n"}}, "", ""},
+		{"gofmt fails", &asked{fail: "gofmt"}, "root: gofmt -l -w .",
 			"no: root: gofmt"},
 		{"vet fails", &asked{fail: "go vet"}, "root: go vet ./...",
 			"no: root: go vet"},
@@ -133,6 +143,9 @@ func TestReleaseChecksEachInTurn(t *testing.T) {
 // unless meant.
 func TestReleaseChecksRefuseWhatIsMissingOrFound(t *testing.T) {
 	t.Parallel()
+	if quietLintChild(t) {
+		return
+	}
 	needs := gamed(t, "needs A_URL where a lives")
 	var out bytes.Buffer
 	err := releaseChecks(cleaned(t, "root", nil), needs, true,

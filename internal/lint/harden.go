@@ -9,11 +9,11 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/toolchain"
 )
 
@@ -72,25 +72,31 @@ func hardened(rel string, at int, text string) Finding {
 	return Finding{rel, at, "harden", text, false}
 }
 
-// Hardened runs the harden rule alone over the go files dir tracks or
-// holds. It gives its findings and asks nothing else.
-func Hardened(dir string) ([]Finding, error) {
-	files, err := tracked(dir)
+// Hardened runs the harden rule alone over the go files here tracks or
+// holds. It gives its findings and asks nothing else; git is asked
+// through here, so a test gives a repository whose git is a mock.
+func Hardened(here repo.Repo) ([]Finding, error) {
+	files, err := tracked(here)
 	if err != nil {
-		files, err = walked(dir)
+		files, err = walked(here.Dir())
 		if err != nil {
 			return nil, err
 		}
 	}
+	root, err := os.OpenRoot(here.Dir())
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var out []Finding
 	for _, rel := range files {
 		if testy(rel) || !strings.HasSuffix(rel, ".go") {
 			continue
 		}
-		found, err := hardenFile(filepath.Join(dir, rel), rel)
+		found, err := hardenFile(root, here.Path(rel), rel)
 		if err != nil {
 			built := runtime.Version()
-			return nil, toolchain.Explain(dir, built, err)
+			return nil, toolchain.ExplainRoot(root, built, err)
 		}
 		out = append(out, found...)
 	}
@@ -99,9 +105,9 @@ func Hardened(dir string) ([]Finding, error) {
 
 // hardenFile lints one go file for the harden rule, less the findings on
 // a line that says noqa.
-func hardenFile(path, rel string) ([]Finding, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
+func hardenFile(root *os.Root, path, rel string) ([]Finding, error) {
+	src, present, err := readSource(root, rel)
+	if err != nil || !present {
 		return nil, err
 	}
 	fset := token.NewFileSet()

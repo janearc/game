@@ -24,7 +24,7 @@ func TestHardenDoesNotGuessDynamicOrIncompleteExpressions(t *testing.T) {
 		"_ = tls.Config{InsecureSkipVerify: check()};\n" +
 		"_ = tls.Config{\"InsecureSkipVerify\": true};\n}\n"
 	writeGo(t, dir, "sample.go", body)
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil || len(found) != count.Nothing {
 		t.Fatalf("dynamic or incomplete expressions guessed: %v %v", found, err)
 	}
@@ -35,7 +35,7 @@ func TestHardenDoesNotReadUnrelatedFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeGo(t, dir, "notes.txt", "setuid(0)\n")
 	writeGo(t, dir, "safe.mm", "void safe(void) {}\n")
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil || len(found) != count.Nothing {
 		t.Fatalf("non-source text was inspected: %v %v", found, err)
 	}
@@ -44,7 +44,7 @@ func TestHardenDoesNotReadUnrelatedFiles(t *testing.T) {
 func TestHardenRefusesMissingDirectory(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing")
-	if _, err := lint.Hardened(missing); err == nil {
+	if _, err := lint.Hardened(at(t, missing)); err == nil {
 		t.Fatal("missing source directory was reported clean")
 	}
 }
@@ -53,7 +53,7 @@ func TestHardenRefusesMalformedGo(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeGo(t, dir, "broken.go", "package broken\nfunc {\n")
-	if _, err := lint.Hardened(dir); err == nil {
+	if _, err := lint.Hardened(at(t, dir)); err == nil {
 		t.Fatal("malformed Go was reported clean")
 	}
 }
@@ -65,7 +65,7 @@ func TestHardenFindsDescriptorSetIDAndOverflowingModes(t *testing.T) {
 		"func inspect() { os.Fchmod(fd, 04755) }\n")
 	writeGo(t, dir, "overflow.go", "package sample\n"+
 		"func inspect() { os.Chmod(name, 18446744073709551615) }\n")
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ func twoModules(t *testing.T, first, second string) (repo.Repo, string,
 	own := filepath.Join(root, "own")
 	gitRepo(t, own, map[string]string{"README.md": "the stack\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitIn(t, root, "init", "-q", "--bare", dist)
+	gitIn(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	var members []release.Member
 	for name, path := range map[string]string{"p": first, "q": second} {
 		at := filepath.Join(root, name)

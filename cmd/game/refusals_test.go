@@ -158,7 +158,11 @@ func TestReleasePrepareRefusesBeforeItCuts(t *testing.T) {
 		{"stuck unreadably", setStuckUnreadably, false,
 			".sticky: is a directory"},
 		{"no dist", setNoDist, false, "has no dist"},
-		{"no guard", setNoGuard, false, "a.txt: not a directory"},
+		{"no guard", setNoGuard, false, "not a directory"},
+		{"said below the top", setSaidBelow, false,
+			"2 said below the top"},
+		{"unread below the top", setUnreadBelow, false,
+			"a .game below the top: sub/.game"},
 		{"a setting not set", setNeeding, false, "set the needed settings"},
 		{"a never-word", setNeverWord, false, "a never-word in b.txt"},
 	}
@@ -195,7 +199,7 @@ func (gate pushGate) check(t *testing.T) {
 	}
 	cfg = cfgWith(t, "ada", spec.road, spec.dist, spec.game...)
 	commit, at := stampOf(gate.dev)
-	err := releasePush(one, cfg, "v1", false, io.Discard, commit, at)
+	err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, commit, at)
 	if !refused(err, gate.want) {
 		t.Errorf("%v, want %q", err, gate.want)
 	}
@@ -212,7 +216,7 @@ func TestReleasePushRefusesBeforeItSends(t *testing.T) {
 		{"stuck unreadably", setStuckUnreadably, false, false,
 			".sticky: is a directory"},
 		{"no dist", setNoDist, false, false, "has no dist"},
-		{"no guard", setNoGuard, true, false, "a.txt: not a directory"},
+		{"no guard", setNoGuard, true, false, "not a directory"},
 		{"unstamped", nil, true, true, "built by go"},
 		{"a remote, unsaid", setRemoteUnsaid, false, false,
 			"wants the word"},
@@ -234,7 +238,7 @@ func TestAReleaseSaysWhatItPreparedAndSent(t *testing.T) {
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}
-	if err := releasePush(one, cfg, "v1", false, &said, testCommit,
+	if err := releasePush(one, cfg, "v1", pushWays{}, &said, testCommit,
 		testBuilt); err != nil {
 		t.Fatal(err)
 	}
@@ -283,6 +287,21 @@ func setNamedFarRemote(t *testing.T, clone repo.Repo, spec *gateSpec) {
 	spec.dist = "far"
 }
 
+// setMixedPushRemote gives a remote both a local and a remote push url.
+func setMixedPushRemote(t *testing.T, clone repo.Repo, spec *gateSpec) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"remote", "add", "mixed", spec.dist},
+		{"remote", "set-url", "--add", "--push", "mixed", spec.dist},
+		{"remote", "set-url", "--add", "--push", "mixed", "https://example.invalid/far.git"},
+	} {
+		if _, err := clone.Git(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec.dist = "mixed"
+}
+
 // setRewrittenPath gives dist as a path that the repository's config
 // sends to another machine when it pushes.
 func setRewrittenPath(t *testing.T, clone repo.Repo, spec *gateSpec) {
@@ -306,6 +325,8 @@ func TestReleasePushWantsTheWordForEveryWayToLeave(t *testing.T) {
 			"wants the word"},
 		{"a remote named far", setNamedFarRemote, false, false,
 			"wants the word"},
+		{"a remote with local and far push urls", setMixedPushRemote, false,
+			false, "wants the word"},
 		{"a rewritten path", setRewrittenPath, false, false,
 			"wants the word"},
 	}

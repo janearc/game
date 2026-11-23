@@ -8,6 +8,7 @@ import (
 
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/repo"
+	"github.com/janearc/game/internal/repotest"
 )
 
 // whatGitWouldBe is the name this test binary answers to when it is
@@ -21,9 +22,15 @@ const exitStatus = 1
 // stdinSize is defined by the stand-in: it echoes at most this much.
 const stdinSize = 64
 
+// TestMain is the stand-in git when the binary is started as git, and
+// otherwise runs the tests with the real git's own maintenance off: it
+// can write into a repository after a test is done with it.
 func TestMain(suite *testing.M) {
 	if filepath.Base(os.Args[count.First]) == whatGitWouldBe {
 		standIn(os.Args[count.One:])
+	}
+	if err := repotest.QuietGit(); err != nil {
+		panic(err)
 	}
 	os.Exit(suite.Run())
 }
@@ -98,7 +105,8 @@ func TestExecRefusalNamesTheCommandAndStderr(t *testing.T) {
 
 func TestExecWithNoGitOnThePathIsRefused(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if _, err := repo.Exec().Run("", "", nil, []string{"status"}); err == nil {
-		t.Fatal("a git that is not there ran")
+	_, err := repo.Exec().Run("", "", nil, []string{"status"})
+	if err == nil || !strings.Contains(err.Error(), "executable file not found") {
+		t.Fatalf("a missing git should say why it could not start: %v", err)
 	}
 }

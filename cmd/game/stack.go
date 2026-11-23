@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/patch"
+	"github.com/janearc/game/internal/release"
 	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/stack"
 	"github.com/janearc/puzzlemouth/pzm"
@@ -104,22 +107,30 @@ func buildStack(
 		return err
 	}
 	var remotes map[string]string
-	if !inPlace {
-		// in place the members sit under their names; none is fetched
+	if !inPlace || count.Positive(len(cfg.Includes())) {
+		// in place the members sit under their names; none is fetched.
+		// but an included stack is read from its remote even then, to
+		// learn which of the members it is
 		var err error
-		if remotes, err = remotesFrom(cfg, from); err != nil {
+		cfg, remotes, err = withIncluded(here, cfg, from)
+		if err != nil {
 			return err
 		}
 	}
 	members := membersOf(cfg)
 	where, work := from, here.Path("bin", "stack")
 	url := memberURL(here, cfg, remotes, from)
+	workspace := workIn(work, cfg)
 	if inPlace {
-		where, work, url = "this clone", here.Dir(), nil
+		// an assembled stack carries the go.work release wrote for it
+		where, work, url, workspace = "this clone", here.Dir(), nil, nil
+	} else if err := makeBin(here.Dir()); err != nil {
+		return err
 	}
 	fmt.Fprintf(out, "stack: %d members from %s\n", len(members), where)
-	patching := laid(here.Dir(), cfg.Patches())
+	patching := laid(here, cfg.Patches())
 	asked := stack.Build(members, work, child).From(url).
+		Cloning(here.Runner()).Joining(workspace).
 		Patching(patching).InParallel(parallel).Saying(out).
 		Trying(stackTries).Clearing(stack.Clears(out)).
 		Sleeping(time.Sleep).Jittered(rand.Int63n)
@@ -128,31 +139,66 @@ func buildStack(
 		return err
 	}
 	stack.Table(out, rows)
+	// a report is no reason for the build to fail: its failure is said
+	// here and is not the verb's error
+	if err := tellSizes(out, here.Dir(), sizingOf(rows), work); err != nil {
+		fmt.Fprintf(out, "stack: the sizes report failed: %v\n", err)
+	}
 	return tellBuilt(out, rows, work)
 }
 
-// laid lays a member's patches on its fresh clone and says how many it
-// laid. they come from patches/NAME in the stack at root or from NAME
-// under a directory .game names.
-func laid(root string, dirs []string) func(stack.Member, string) (int,
-	error) {
-	return laying{root: root, dirs: dirs}.lay
+// workIn writes the go.work for the members placed under work, the one
+// release would write for them, so every member builds against the
+// others' clones. with no module among them there is none, and an old
+// one is taken away.
+func workIn(work string, cfg config.Config) func([]stack.Member) error {
+	return func(placed []stack.Member) error {
+		members := make([]release.Member, count.Nothing, len(placed))
+		for _, member := range placed {
+			name := member.Name()
+			taken := release.Taken(name, member.Ref(), "",
+				cfg.IsTheirs(name))
+			members = append(members, taken)
+		}
+		written, err := release.WorkFor(work, members)
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(work, "go.work")
+		if written == "" {
+			err := os.Remove(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		return os.WriteFile(path, []byte(written), ownerWrites)
+	}
 }
 
-// laying is where a stack keeps its patches: its root, and the
-// directories .game names beside patches/.
+// laid lays a member's patches on its fresh clone and says how many it
+// laid. they come from patches/NAME in the stack here or from NAME
+// under a directory .game names; the clone's git is the stack's.
+func laid(here repo.Repo, dirs []string) func(stack.Member, string) (int,
+	error) {
+	return laying{here: here, dirs: dirs}.lay
+}
+
+// laying is where a stack keeps its patches: the stack, whose root
+// holds patches/, and the directories .game names beside it.
 type laying struct {
-	root string
+	here repo.Repo
 	dirs []string
 }
 
 // lay lays one member's patches on its clone at dir and says how many.
 func (patches laying) lay(member stack.Member, dir string) (int, error) {
-	series, err := patch.Series(patches.root, patches.dirs, member.Name())
+	series, err := patch.Series(patches.here.Dir(), patches.dirs,
+		member.Name())
 	if err != nil {
 		return count.Nothing, err
 	}
-	results, err := patch.Lay(dir, series, false)
+	results, err := patch.Lay(patches.here.In(dir), series, false)
 	if err != nil {
 		return count.Nothing, err
 	}

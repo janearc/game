@@ -25,6 +25,33 @@ func TestGitErrorNamesTheCommandAndGitsWords(t *testing.T) {
 	}
 }
 
+// In is the repository at another directory with the same git: a
+// command through it reaches the git the first was given, and the first
+// stays where it was.
+func TestInKeepsTheGit(t *testing.T) {
+	t.Parallel()
+	work, _ := fixture(t)
+	there := work.In("/clone")
+	if there.Dir() != "/clone" || work.Dir() != "/work" {
+		t.Errorf("dirs %q and %q, want /clone and /work", there.Dir(),
+			work.Dir())
+	}
+	got, err := there.Git("rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil || got != "main" {
+		t.Errorf("got %q, %v, want main from the same git", got, err)
+	}
+}
+
+// Runner is the git the repository was given, for a verb that must
+// start git where there is no repository yet.
+func TestRunnerIsTheGitGiven(t *testing.T) {
+	t.Parallel()
+	work, mem := fixture(t)
+	if work.Runner() != mem {
+		t.Error("the runner is not the git the repository was given")
+	}
+}
+
 func TestGitInGivesGitItsStdin(t *testing.T) {
 	t.Parallel()
 	work, _ := fixture(t)

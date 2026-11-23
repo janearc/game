@@ -22,10 +22,15 @@ func ranOn(
 	for name, body := range files {
 		writeIn(t, dir, name, body)
 	}
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return withoutStaticcheck(found)
+}
+
+// withoutStaticcheck keeps findings from Game's own source rules.
+func withoutStaticcheck(found []lint.Finding) []lint.Finding {
 	var out []lint.Finding
 	for _, one := range found {
 		if one.Rule() != "staticcheck" {

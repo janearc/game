@@ -128,7 +128,7 @@ func TestHardenedFindsEachPattern(t *testing.T) {
 		"package main\nimport \"syscall\"\n"+
 			"func TestF(t *testing.T){ syscall.Setuid(0) }\n")
 
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +144,11 @@ func TestHardenLeavesOtherLanguagesAlone(t *testing.T) {
 	writeGo(t, dir, "setuid.c", "void f(void) { setuid(0); }\n")
 	writeGo(t, dir, "setuid.swift", "func f() { setuid(0) }\n")
 	writeGo(t, dir, "a.go", "package a\n")
-	found, err := lint.Hardened(dir)
+	found, err := lint.Hardened(at(t, dir))
 	if err != nil || len(found) != 0 {
 		t.Errorf("game harden: %v, %v", found, err)
 	}
-	found, err = described(t, config.Ruled("harden")).Run(dir)
+	found, err = described(t, config.Ruled("harden")).Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}

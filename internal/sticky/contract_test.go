@@ -18,7 +18,7 @@ func TestStickOnARoadWithNoClaimStands(t *testing.T) {
 	one, _, _ := fixture(t)
 	onBranch(t, one, "work")
 	empty := filepath.Join(t.TempDir(), "empty.git")
-	git(t, one.Dir(), "init", "-q", "--bare", empty)
+	git(t, one.Dir(), "init", "-q", "-b", "main", "--bare", empty)
 	made, err := sticky.Stick(one, empty, "ada")
 	if err != nil || made.Holder() != "ada" || made.Branch() != "work" {
 		t.Fatalf("stick on an empty road: %+v, %v", made, err)

@@ -16,6 +16,7 @@ import (
 	"github.com/janearc/game/internal/lint"
 	"github.com/janearc/game/internal/release"
 	"github.com/janearc/game/internal/repo"
+	"github.com/janearc/game/internal/stack"
 	"github.com/janearc/game/internal/sticky"
 )
 
@@ -292,7 +293,7 @@ func stackFixture(t *testing.T) (repo.Repo, string, repo.Repo, config.Config) {
 	own := gitTree(t, filepath.Join(root, "own"),
 		map[string]string{"README.md": "the stack\n"})
 	dist := filepath.Join(root, "dist.git")
-	gitAt(t, root, "init", "-q", "--bare", dist)
+	gitAt(t, root, "init", "-q", "-b", "main", "--bare", dist)
 	at := filepath.Join(root, "a")
 	member := gitTree(t, at, map[string]string{
 		"go.mod": "module example.com/a\n\ngo 1.26\n",
@@ -465,6 +466,9 @@ func TestNotTheirsLeavesTheirFindingsOut(t *testing.T) {
 // counted as one, and a commit that cannot be exported is an error.
 func TestStackLintLeavesTheirsToTheirOwnRules(t *testing.T) {
 	t.Parallel()
+	if quietLintChild(t) {
+		return
+	}
 	tree := freshTree(t, "s", map[string]string{
 		"m/README.md": "wow!\n" + pastTheWidth(t) + "\n",
 		"n/n.go": "package n\n\n// Say is LOUDLY about it.\n" +
@@ -644,4 +648,130 @@ func TestReleaseStackRefusesAMemberWhoseTestsFail(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "FAIL") || kept != "" {
 		t.Errorf("a member whose tests fail: err %v, ref %q", err, kept)
 	}
+}
+
+// build stack's workspace is the go.work release would write, in the
+// work directory; with no module placed, an old one is taken away; a
+// module twice is refused, and a go.work it cannot write is said.
+func TestTheStacksWorkspaceIsWrittenWhereTheMembersAre(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	gitTree(t, filepath.Join(work, "a"), map[string]string{
+		"go.mod": "module example.com/a\n\ngo 1.26\n",
+	})
+	gitTree(t, filepath.Join(work, "c"), map[string]string{"c.txt": "c\n"})
+	path := filepath.Join(work, "go.work")
+	lay := workIn(work, config.Config{})
+	a, c := stack.Named("a", "main"), stack.Named("c", "main")
+	err := lay([]stack.Member{a, c})
+	written, _ := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(written), "\t./a\n") {
+		t.Errorf("%v: go.work %q", err, written)
+	}
+	for range count.Next(count.One) {
+		if err := lay([]stack.Member{c}); err != nil {
+			t.Errorf("no module: %v", err)
+		}
+		if _, err := os.Stat(path); err == nil {
+			t.Error("an old go.work was left with no module placed")
+		}
+	}
+	if err := lay([]stack.Member{a, a}); err == nil {
+		t.Error("a module twice was laid")
+	}
+	write(t, filepath.Join(path, "x"), "")
+	if err := lay([]stack.Member{c}); err == nil {
+		t.Error("an old go.work that could not be taken away, unsaid")
+	}
+	if err := lay([]stack.Member{a}); err == nil {
+		t.Error("a go.work that could not be written, unsaid")
+	}
+}
+
+// a member marked theirs gives only its own top module to the workspace,
+// as release reads it.
+func TestTheStacksWorkspaceTakesOnlyTheTopOfTheirs(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	gitTree(t, filepath.Join(work, "t"), map[string]string{
+		"go.mod":     "module example.com/t\n\ngo 1.26\n",
+		"sub/go.mod": "module example.com/t/sub\n\ngo 1.26\n",
+	})
+	member := stack.Named("t", "main")
+	for _, theirs := range []bool{true, false} {
+		cfg := gamed(t, "stack t main")
+		if theirs {
+			cfg = gamed(t, "stack t main theirs")
+		}
+		err := workIn(work, cfg)([]stack.Member{member})
+		written, _ := os.ReadFile(filepath.Join(work, "go.work"))
+		sub := strings.Contains(string(written), "\t./t/sub\n")
+		if err != nil || sub == theirs {
+			t.Errorf("theirs %v: sub in the workspace %v, %v\n%s", theirs,
+				sub, err, written)
+		}
+	}
+}
+
+// build stack writes one go.work over every member before any is built,
+// in the work directory above them all, so each builds against the
+// others: a member that finds no go.work above it fails, as a fresh
+// stack's first member did when the workspace named clones not yet made.
+func TestBuildStackWritesTheWorkspaceBeforeAnyMemberBuilds(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	own := gitTree(t, filepath.Join(root, "own"),
+		map[string]string{"README.md": "the stack\n"})
+	dotfile := []string{}
+	for name, mod := range map[string]string{
+		"a": "module example.com/a\n\ngo 1.26\n",
+		"b": "module example.com/b\n\ngo 1.26\n\n" +
+			"require example.com/a v0.1.0\n",
+	} {
+		dir := gitTree(t, filepath.Join(root, name), map[string]string{
+			"go.mod": mod, ".game": "name " + name + "\n"}).Dir()
+		dotfile = slices.Concat(dotfile, block(name, dir, dir))
+	}
+	cfg := loadedAs(t, "s", dotfile, []string{"stack a main", "stack b main"})
+	var out bytes.Buffer
+	err := argsBuildStack(t, own, cfg, []string{"--from", "road"}, &out,
+		needsWorkspace{}.child)
+	if err != nil || !strings.Contains(out.String(),
+		"stack: 2 of 2 built clean") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	written, _ := os.ReadFile(own.Path("bin", "stack", "go.work"))
+	for _, line := range []string{"use (\n\t./a\n\t./b\n)\n",
+		"replace example.com/a v0.1.0 => ./a\n"} {
+		if !strings.Contains(string(written), line) {
+			t.Errorf("go.work lacks %q:\n%s", line, written)
+		}
+	}
+	// built in place, the members are an assembled stack's, which carries
+	// the go.work release wrote: none is written
+	if err := os.Remove(own.Path("bin", "stack", "go.work")); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	assembled := repoAt(own.Path("bin", "stack"))
+	err = argsBuildStack(t, assembled, cfg, []string{"--here"}, &out,
+		lintChild{}.child)
+	if err != nil {
+		t.Fatalf("--here: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(own.Path("bin", "stack", "go.work")); err == nil {
+		t.Error("--here wrote a go.work: an assembled stack carries release's")
+	}
+}
+
+// needsWorkspace is a stand-in for game verify that passes only where a
+// go.work is above the member, as go finds one.
+type needsWorkspace struct{}
+
+// child is the stand-in as a member's child.
+func (needsWorkspace) child(string) *exec.Cmd {
+	return exec.Command("sh", "-c", `test -f ../go.work && `+
+		`echo '{"step":"lint","state":"ok"}' || `+
+		`{ echo '{"step":"build","state":"fail","text":"no go.work"}'; `+
+		`exit 1; }`)
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -25,10 +26,41 @@ func linted(t *testing.T) (string, config.Config) {
 	return work.Dir(), gamed(t, "lint width 30")
 }
 
+// quietLintChild runs an output test with a private analyzer on PATH.
+// Each child has its own environment, so parallel tests do not share PATH.
+func quietLintChild(t *testing.T) bool {
+	t.Helper()
+	const marker = "GAME_TEST_QUIET_LINT"
+	if os.Getenv(marker) == "1" {
+		return false
+	}
+	dir := t.TempDir()
+	analyzer := filepath.Join(dir, "staticcheck")
+	if err := os.WriteFile(analyzer, []byte("#!/bin/sh\nexit 0\n"),
+		0o755); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$")
+	child.Env = append(os.Environ(), marker+"=1",
+		"PATH="+dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	out, err := child.CombinedOutput()
+	if err != nil {
+		t.Fatalf("lint child: %v\n%s", err, out)
+	}
+	return true
+}
+
 // lint lists each finding, tallies those to look at by rule, and is
 // the verdict; --count leaves the list out.
 func TestLintListsTalliesAndJudges(t *testing.T) {
 	t.Parallel()
+	if quietLintChild(t) {
+		return
+	}
 	dir, cfg := linted(t)
 	for _, each := range []struct {
 		args   []string
@@ -55,6 +87,9 @@ func TestLintListsTalliesAndJudges(t *testing.T) {
 // with nothing to find, lint says so.
 func TestLintSaysClean(t *testing.T) {
 	t.Parallel()
+	if quietLintChild(t) {
+		return
+	}
 	dir := filepath.Join(t.TempDir(), "x")
 	work := gitTree(t, dir, map[string]string{"a.go": "package a\n"})
 	cfg := gamed(t, "lint width 30")

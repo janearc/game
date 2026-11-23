@@ -23,6 +23,9 @@ import (
 
 // releaseVerb handles four forms: TAG, diff TAG, push TAG and stack TAG.
 func releaseVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
+	if err := release.CheckGitEnvironment(); err != nil {
+		return err
+	}
 	form, tag, err := releaseForm(call.Args())
 	if err != nil {
 		return err
@@ -30,7 +33,9 @@ func releaseVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	if err := releaseFlagsFit(form, call); err != nil {
 		return err
 	}
-	mean, publish := call.On("i-mean-it"), call.On("publish")
+	mean := call.On("i-mean-it")
+	ways := pushWays{publish: call.On("publish"), sign: call.On("sign"),
+		pr: call.On("pr")}
 	from := valueOr(call, "from", "dist")
 	switch form {
 	case "stack":
@@ -39,7 +44,7 @@ func releaseVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	case "diff":
 		return releaseDiff(here, cfg, tag, neverWords(), call.Out())
 	case "push":
-		return releasePush(here, cfg, tag, publish, call.Out(), build,
+		return releasePush(here, cfg, tag, ways, call.Out(), build,
 			built)
 	}
 	return releasePrepare(here, cfg, tag, mean, call.Out(), build, built)
@@ -50,15 +55,21 @@ func releaseVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 var releaseFlags = map[string][]string{
 	"":      {"i-mean-it"},
 	"stack": {"from", "i-mean-it"},
-	"push":  {"publish"},
+	"push":  {"publish", "sign", "pr"},
 	"diff":  nil,
 }
+
+// releaseFlagNames are the flags release has, in the order they are
+// checked.
+var releaseFlagNames = []string{"i-mean-it", "from", "publish", "sign",
+	"pr"}
 
 // releaseFlagsFit refuses a flag that the form of release does not take.
 func releaseFlagsFit(form string, call pzm.Call) error {
 	given := map[string]bool{"i-mean-it": call.On("i-mean-it"),
-		"from": call.Given("from"), "publish": call.On("publish")}
-	for _, name := range []string{"i-mean-it", "from", "publish"} {
+		"from": call.Given("from"), "publish": call.On("publish"),
+		"sign": call.On("sign"), "pr": call.On("pr")}
+	for _, name := range releaseFlagNames {
 		if !given[name] {
 			continue
 		}
@@ -75,7 +86,8 @@ func releaseFlagsFit(form string, call pzm.Call) error {
 // says it on out.
 func releaseDiff(here repo.Repo, cfg config.Config, tag string,
 	never sweep.Never, out io.Writer) error {
-	name, dist, err := distFor(cfg, "nothing to diff against")
+	con := consoleOf(out)
+	name, dist, err := distFor(cfg, "nothing to diff against", con)
 	if err != nil {
 		return err
 	}
@@ -83,6 +95,10 @@ func releaseDiff(here repo.Repo, cfg config.Config, tag string,
 	// the setting values are the release's refusal, not the diff's
 	opts = opts.Refusing(nil)
 	diff, err := release.Diff(here, opts)
+	if err != nil {
+		return err
+	}
+	unread, err := release.Below(here, opts)
 	if err != nil {
 		return err
 	}
@@ -94,6 +110,9 @@ func releaseDiff(here repo.Repo, cfg config.Config, tag string,
 		fmt.Fprintf(out, "release diff %s: this game was built "+
 			"without never-words, so the sweep below did not "+
 			"look for them, and a release would refuse\n", what)
+	}
+	for _, line := range unread {
+		fmt.Fprintf(out, "would be refused: %s\n", line)
 	}
 	tellDiff(out, what, *diff)
 	return nil
@@ -109,6 +128,7 @@ func tellDiff(out io.Writer, what string, diff release.Difference) {
 				"so a release would change nothing\n",
 			what,
 		)
+		tellLeft(out, diff)
 		return
 	}
 	from := "an empty dist"
@@ -117,6 +137,7 @@ func tellDiff(out io.Writer, what string, diff release.Difference) {
 	}
 	to := repo.Short(diff.Tree())
 	fmt.Fprintf(out, "release diff %s: %s -> %s\n\n", what, from, to)
+	tellLeft(out, diff)
 	// Repo.Git trims the stat, so the leading space and the trailing
 	// newline are put back here.
 	fmt.Fprintf(out, " %s\n", diff.Stat())
@@ -127,6 +148,15 @@ func tellDiff(out io.Writer, what string, diff release.Difference) {
 	}
 	fmt.Fprintln(out)
 	fmt.Fprint(out, diff.Patch())
+}
+
+// tellLeft says each working list the release left out, one line each. a
+// release never carries a todo or remaining file, and says so rather than
+// leave it out in silence.
+func tellLeft(out io.Writer, diff release.Difference) {
+	for _, file := range diff.Left() {
+		fmt.Fprintf(out, "left out, a working list: %s\n", file)
+	}
 }
 
 // releaseForms is the words release knows after itself. any other word
@@ -186,14 +216,18 @@ func unknownWord(word, tag string) error {
 const noDistForRelease = "nowhere for a release to go: this tree " +
 	"builds locally and that is all"
 
-// distFor is the project's name and dist, or why no dist is available.
-func distFor(cfg config.Config, why string) (name, dist string, err error) {
+// distFor is the project's name and its dist, or why no dist is available.
+// with several dists it is the one chosen, and never one game picks.
+func distFor(
+	cfg config.Config, why string, con console,
+) (name, dist string, err error) {
 	name = cfg.Named()
 	mine, held := cfg.Mine()
 	if !held {
 		return name, "", cfg.NoBlock()
 	}
-	if mine.Dist() == "" {
+	dists := mine.Dists()
+	if count.None(len(dists)) {
 		return name, "", fmt.Errorf(
 			"%s has no dist in its block in %s, so there is %s",
 			name,
@@ -201,19 +235,24 @@ func distFor(cfg config.Config, why string) (name, dist string, err error) {
 			why,
 		)
 	}
-	return name, mine.Dist(), nil
+	dist, err = distOf(cfg, con)
+	return name, dist, err
 }
 
 // releaseOptions returns the release package's options. they hold the
 // project, its dist and tag, and everything the sweep refuses.
 func releaseOptions(name, dist, tag string, cfg config.Config) release.Options {
-	return release.For(name, dist, tag).
+	asked := release.For(name, dist, tag).
 		Swept(neverWords(), cfg.Exclude(), cfg.SweepAllow()).
+		ExcludingExact(cfg.ExcludeExact()).
 		Omitting(cfg.Omit()).
 		By(cfg.Author()).
-		Licensed(cfg.License()).
 		Refusing(slices.Collect(maps.Values(cfg.Set()))).
 		PatchedFrom(cfg.Patches())
+	if cfg.ProjectLicense() {
+		return asked.ProjectLicensed(cfg.License())
+	}
+	return asked.Licensed(cfg.License())
 }
 
 // releaseChecks is what a release passes before a commit is cut. every
@@ -236,7 +275,7 @@ func releaseChecks(here repo.Repo, cfg config.Config, mean bool, by runner,
 		return err
 	}
 	if hasGoMod(here) {
-		if err := check(here, cfg, by, out); err != nil {
+		if err := checkFresh(here, cfg, by, out); err != nil {
 			return err
 		}
 	}
@@ -278,7 +317,7 @@ func needsSet(cfg config.Config, out io.Writer) error {
 // each on out.
 func lintClean(here repo.Repo, rules lint.Lint, mean bool,
 	out io.Writer) error {
-	found, err := rules.Run(here.Dir())
+	found, err := rules.Run(here)
 	if err != nil {
 		return err
 	}
@@ -344,23 +383,37 @@ func releasePrepare(
 	out io.Writer,
 	gameCommit, gameBuilt string,
 ) error {
+	if err := release.CheckGitEnvironment(); err != nil {
+		return err
+	}
 	if err := needStamp(gameCommit, gameBuilt); err != nil {
 		return err
 	}
 	if err := refuseStuck(here, "flat tree"); err != nil {
 		return err
 	}
-	name, dist, err := distFor(cfg, noDistForRelease)
+	name, dist, err := distFor(cfg, noDistForRelease, consoleOf(out))
 	if err != nil {
 		return err
 	}
 	if err := guard(here, dist, out); err != nil {
 		return err
 	}
+	source, err := releaseSource(here)
+	if err != nil {
+		return err
+	}
+	opts := releaseOptions(name, dist, tag, cfg).FromCommit(source)
+	if err := belowRead(here, opts, out); err != nil {
+		return err
+	}
 	if err := releaseChecks(here, cfg, mean, run, out); err != nil {
 		return err
 	}
-	res, err := release.Prepare(here, releaseOptions(name, dist, tag, cfg))
+	if err := releaseStillAt(here, source); err != nil {
+		return err
+	}
+	res, err := release.Prepare(here, opts)
 	if err != nil {
 		return err
 	}
@@ -376,6 +429,50 @@ func releasePrepare(
 	return nil
 }
 
+// releaseSource captures a clean checkout before its checks begin.
+func releaseSource(here repo.Repo) (string, error) {
+	clean, err := here.Clean()
+	if err != nil {
+		return "", err
+	}
+	if !clean {
+		return "", fmt.Errorf("the tree is dirty; commit first, to the road")
+	}
+	return here.Git("rev-parse", "--verify", "HEAD^{commit}")
+}
+
+// releaseStillAt refuses changes observed across the check interval.
+func releaseStillAt(here repo.Repo, source string) error {
+	now, err := releaseSource(here)
+	if err != nil {
+		return err
+	}
+	if now != source {
+		return fmt.Errorf("the checked-out commit changed during " +
+			"release checks; try again")
+	}
+	return nil
+}
+
+// belowRead refuses uncovered omit, exclude or sweep allow settings
+// in a .game or .game5 below the top. a release reads only the top's
+// settings, so such a line would do nothing.
+// each is said on out.
+func belowRead(here repo.Repo, opts release.Options, out io.Writer) error {
+	unread, err := release.Below(here, opts)
+	if err != nil {
+		return err
+	}
+	if count.None(len(unread)) {
+		return nil
+	}
+	for _, line := range unread {
+		fmt.Fprintf(out, "refused: %s\n", line)
+	}
+	return fmt.Errorf("refused: %d said below the top; a release reads "+
+		"only the top's .game and .game5, so say each there", len(unread))
+}
+
 // needStamp refuses to make or push a release from a binary that can't say
 // which commit it came from. commit and at are the commit a game was
 // built from and that commit's time: for this binary, build and built.
@@ -386,8 +483,8 @@ func needStamp(commit, at string) error {
 	return fmt.Errorf(
 		"this game was built by go rather than by game, so it cannot " +
 			"say which commit it is. a release is a claim and it " +
-			"wants a tool with provenance: run sh " +
-			"bootstrap.sh, or game build, and try again",
+			"wants a tool with provenance: run game build in game's " +
+			"clone, then try again with bin/game",
 	)
 }
 
@@ -424,14 +521,16 @@ func export(
 }
 
 // stuckPush refuses release push on a claimed repository.
-func stuckPush(here repo.Repo, cfg config.Config) error {
+func stuckPush(here repo.Repo, cfg config.Config, out io.Writer) error {
 	mine, _ := cfg.Mine()
 	branch, err := onBranch(here)
 	if err != nil {
 		return err
 	}
-	if mine.Road() != "" {
-		road, err := roadFor(here, cfg)
+	roads := mine.Roads()
+	if count.Positive(len(roads)) {
+		con := consoleOf(out)
+		road, err := roadFor(here, cfg, con)
 		if err != nil {
 			return err
 		}
@@ -460,50 +559,150 @@ func mergeFirst() error {
 	)
 }
 
-// releasePush sends the prepared commit and its tag to dist.
+// pushWays are the ways release push can go: confirmed as a publish, with
+// a signed tag, and as a pull request in place of a push to main.
+type pushWays struct {
+	publish, sign, pr bool
+}
+
+// gameStamp is the commit a game was built from and that commit's time.
+type gameStamp struct {
+	commit, built string
+}
+
+// pushGates is what a release push passes before anything is sent: the
+// guard on dist, a game that can say what it is, and the word to publish.
+func pushGates(
+	here repo.Repo, dist, tag string, ways pushWays, stamp gameStamp,
+	out io.Writer,
+) error {
+	if err := guard(here, dist, out); err != nil {
+		return err
+	}
+	if err := needStamp(stamp.commit, stamp.built); err != nil {
+		return err
+	}
+	return needPublish(here, dist, tag, ways.publish)
+}
+
+// releasePush sends the prepared commit and its tag to dist, and opens
+// its pull request with gh when asked.
 func releasePush(
 	here repo.Repo,
 	cfg config.Config,
 	tag string,
-	publish bool,
+	ways pushWays,
 	out io.Writer,
 	gameCommit, gameBuilt string,
 ) error {
+	hub := ghCLI{dir: here.Dir(), run: ghExec{}}
+	return releasePushVia(here, cfg, tag, ways, hub, out, gameCommit,
+		gameBuilt)
+}
+
+// releasePushVia is releasePush with the GitHub it opens a pull request
+// on given.
+func releasePushVia(
+	here repo.Repo,
+	cfg config.Config,
+	tag string,
+	ways pushWays,
+	hub github,
+	out io.Writer,
+	gameCommit, gameBuilt string,
+) error {
+	if err := release.CheckGitEnvironment(); err != nil {
+		return err
+	}
 	if stuck, err := isStuck(here); err != nil {
 		return err
 	} else if stuck {
-		return stuckPush(here, cfg)
+		return stuckPush(here, cfg, out)
 	}
-	name, dist, err := distFor(cfg, noDistForRelease)
+	name, dist, err := distFor(cfg, noDistForRelease, consoleOf(out))
 	if err != nil {
 		return err
 	}
-	if err := guard(here, dist, out); err != nil {
+	slug, err := prSlug(here, ways, dist)
+	if err != nil {
 		return err
 	}
-	if err := needStamp(gameCommit, gameBuilt); err != nil {
+	stamp := gameStamp{commit: gameCommit, built: gameBuilt}
+	if err := pushGates(here, dist, tag, ways, stamp, out); err != nil {
 		return err
 	}
-	if here.Leaves(dist) && !publish {
-		return fmt.Errorf(
-			"%s is not a path on this machine, so this push "+
-				"publishes. that is a deliberate act and it "+
-				"wants the word: game release push %s "+
-				"--publish. preparing a release needs no "+
-				"such thing",
-			dist,
-			tag,
-		)
-	}
-	res, err := release.Push(here, release.For(name, dist, tag))
+	res, err := release.Push(here, pushOptions(name, dist, tag, ways))
 	if err != nil {
 		return err
 	}
 	commit := repo.Short(res.Commit())
-	fmt.Fprintf(out, "dist (clean): %s: main at %s, tagged %s\n", dist,
-		commit, tag)
-	painted(out, here.Dir(), cfg.Named())
+	if ways.pr {
+		pr := pullRequestOf(slug, name, tag)
+		err = pullRequested(hub, res, pr, tag, dist, out)
+	} else {
+		told := "dist (clean): " + dist + ": main at " + commit +
+			", tagged " + tag + "\n"
+		fmt.Fprint(out, told)
+		painted(out, here.Dir(), cfg.Named())
+	}
+	if err != nil {
+		return err
+	}
+	// a release is what was pushed, so its hooks run here and not when
+	// one is prepared
+	runHooks(hooked{here: here, cfg: cfg, verb: "release",
+		extra: []string{"release=" + tag, "dist=" + dist}}, out)
 	return nil
+}
+
+// needPublish refuses a push to a dist that is not a path on this
+// machine unless --publish says it is meant: such a push publishes.
+func needPublish(here repo.Repo, dist, tag string, publish bool) error {
+	if !here.Leaves(dist) || publish {
+		return nil
+	}
+	return fmt.Errorf(
+		"%s is not a path on this machine, so this push "+
+			"publishes. that is a deliberate act and it "+
+			"wants the word: game release push %s "+
+			"--publish. preparing a release needs no "+
+			"such thing",
+		dist,
+		tag,
+	)
+}
+
+// prSlug is the GitHub repository a --pr push opens its pull request on,
+// read from the effective destination, or empty with no --pr. A
+// destination that names none refuses --pr before anything is pushed.
+func prSlug(here repo.Repo, ways pushWays, dist string) (string, error) {
+	if !ways.pr {
+		return "", nil
+	}
+	target, err := here.ReleaseDestination(dist)
+	if err != nil {
+		return "", err
+	}
+	slug, err := githubRepo(target)
+	if err != nil {
+		return "", fmt.Errorf("--pr opens a pull request on GitHub, "+
+			"and dist %s is not a GitHub repository: %v", target,
+			err)
+	}
+	return slug, nil
+}
+
+// pushOptions is the push of a release asked for the ways given: signed,
+// and to a release branch for a pull request.
+func pushOptions(name, dist, tag string, ways pushWays) release.Options {
+	asked := release.For(name, dist, tag)
+	if ways.sign {
+		asked = asked.Signed()
+	}
+	if ways.pr {
+		asked = asked.ToBranch(prBranch(tag))
+	}
+	return asked
 }
 
 // hookMark is the line that says a pre-push hook is game's to rewrite.
@@ -513,48 +712,134 @@ const hookMark = "# game: the guard on dist"
 // did not come from game release push. a pre-push hook that is not
 // game's is left alone, and guard says so.
 func guard(here repo.Repo, dist string, out io.Writer) error {
-	if dist == "" {
+	plan, err := planGuard(here, dist)
+	if err != nil {
+		return err
+	}
+	switch plan.state {
+	case guardNone:
 		return nil
+	case guardForeign:
+		fmt.Fprintf(
+			out,
+			"guard: %s is not game's; dist is not guarded here\n",
+			plan.path,
+		)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(plan.path), hooksFolder); err != nil {
+		return err
+	}
+	return os.WriteFile(plan.path, []byte(plan.script), runnable)
+}
+
+// guardState is what guard finds at the pre-push hook of the repository.
+type guardState int
+
+// the states: no dist to guard, a hook of game's to write, a hook of
+// game's that already says the same, one of game's to rewrite, and a hook
+// that is not game's.
+const (
+	guardNone guardState = iota
+	guardWrite
+	guardSame
+	guardRewrite
+	guardForeign
+)
+
+// guardPlan is where the guard goes, what it says, and what guard finds
+// there. guard acts on it and a dry run only tells it.
+type guardPlan struct {
+	path   string
+	script string
+	state  guardState
+}
+
+// planGuard reads the repository and says what guard would do. it writes
+// nothing.
+func planGuard(here repo.Repo, dist string) (*guardPlan, error) {
+	if dist == "" {
+		return &guardPlan{state: guardNone}, nil
 	}
 	dir, err := here.Git("rev-parse", "--git-path", "hooks")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !filepath.IsAbs(dir) {
 		dir = here.Path(dir)
 	}
-	path := filepath.Join(dir, "pre-push")
-	if hook, err := os.ReadFile(path); err == nil &&
-		!strings.Contains(string(hook), hookMark) {
-		fmt.Fprintf(
-			out,
-			"guard: %s is not game's; dist is not guarded here\n",
-			path,
-		)
-		return nil
+	targets, err := here.PushTargets(dist)
+	if err != nil {
+		return nil, fmt.Errorf("guard: resolving dist: %w", err)
 	}
-	script := "#!/bin/sh\n" + hookMark +
+	plan := &guardPlan{path: filepath.Join(dir, "pre-push"),
+		script: guardScriptTargets(dist, targets), state: guardWrite}
+	info, err := os.Lstat(plan.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return plan, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("guard: inspect %s: %w", plan.path, err)
+	}
+	if !info.Mode().IsRegular() {
+		plan.state = guardForeign
+		return plan, nil
+	}
+	hook, err := os.ReadFile(plan.path)
+	if err != nil {
+		return nil, fmt.Errorf("guard: read %s: %w", plan.path, err)
+	}
+	switch {
+	case !strings.Contains(string(hook), hookMark):
+		plan.state = guardForeign
+	case string(hook) == plan.script:
+		plan.state = guardSame
+	default:
+		plan.state = guardRewrite
+	}
+	return plan, nil
+}
+
+// guardScript is the pre-push hook that refuses a push to dist unless it
+// carries the release push's mark.
+func guardScript(dist string) string {
+	return guardScriptTargets(dist, []string{dist})
+}
+
+// guardScriptTargets records the currently resolved URLs and rechecks a
+// named remote at push time. Configuration changes can still invalidate a
+// recorded URL, so the guard is a convenience rather than a boundary.
+func guardScriptTargets(dist string, targets []string) string {
+	quoted := strings.ReplaceAll(dist, "'", "'\\''")
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\n" + hookMark +
 		". only game release push sends to it.\n" +
-		"dist='" + strings.ReplaceAll(
-		dist,
-		"'",
-		"'\\''",
-	) + "'\n" +
-		"if [ \"$2\" = \"$dist\" ] && [ \"$" +
-		guardName() +
-		"\" != 1 ]; then\n" +
-		"echo \"refused: $2 is dist; only game release push " +
-		"sends there\" >&2\n" +
-		"  exit 1\nfi\n"
-	if err := os.MkdirAll(dir, folderMode); err != nil {
-		return err
+		"dist='" + quoted + "'\n" +
+		"destination=$2\n" +
+		"[ \"$" + guardName() + "\" = 1 ] && exit 0\n" +
+		"refuse() { echo \"refused: $destination is dist; only game release push " +
+		"sends there\" >&2; exit 1; }\n" +
+		"[ \"$1\" = \"$dist\" ] && refuse\n" +
+		"[ \"$2\" = \"$dist\" ] && refuse\n")
+	for _, target := range targets {
+		quoted := strings.ReplaceAll(target, "'", "'\\''")
+		script.WriteString("[ \"$2\" = '" + quoted + "' ] && refuse\n")
 	}
-	return os.WriteFile(path, []byte(script), runnable)
+	script.WriteString("if git remote get-url --push --all -- \"$dist\" " +
+		"2>/dev/null | ( while IFS= read -r target; do\n" +
+		"  [ \"$2\" = \"$target\" ] && exit 0\n" +
+		"done; exit 1 ); then\n  refuse\nfi\nexit 0\n")
+	return script.String()
 }
 
 // runnable is the mode a hook is written with: the owner writes, and
 // everyone reads and runs it, defined as 0755 in sys/stat.h's bits.
 const runnable = 0o755
+
+// hooksFolder is the mode a hooks folder is made with: core.hooksPath
+// may name one that every account pushing from here shares, so everyone
+// enters it, defined as 0755 in sys/stat.h's bits.
+const hooksFolder = 0o755
 
 // guardName is the name of the guard's variable, before its equals
 // sign in release.Guard.

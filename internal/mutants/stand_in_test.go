@@ -23,7 +23,7 @@ const (
 	standEvery = 10 * time.Millisecond // defined here: a look
 	loopBound  = 10 * time.Second      // defined here: far longer than a stand-in needs to refuse
 	noteSecond = 2                     // defined here: a note of the stand-in with a wait has two pids
-	wantPids   = 4                     // defined here: go list, the suite, the mutant and the wait it left
+	wantPids   = 5                     // defined here: go list, go mod edit, the suite, the mutant and the wait it left
 )
 
 // pidsOf is the pids the stand-in has noted so far.

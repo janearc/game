@@ -7,8 +7,12 @@
 package release
 
 import (
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"go/version"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -16,7 +20,6 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/repo"
-	"github.com/janearc/game/internal/sweep"
 )
 
 // Member is one project in a stack. Name is the directory it lands in.
@@ -84,7 +87,12 @@ func (made Stacked) Patched(member string) int { return made.patched[member] }
 // Stack builds a stack from members. it fetches each member, lays them
 // beside this repo, writes a go.work, and keeps the commit at ref(tag).
 // any error stops it before the ref is written.
-func Stack(here repo.Repo, asked Options, members []Member) (*Stacked, error) {
+func Stack(
+	here repo.Repo, asked Options, members []Member,
+) (result *Stacked, failure error) {
+	if err := CheckGitEnvironment(); err != nil {
+		return nil, err
+	}
 	var out Stacked
 	if err := stackable(asked, members); err != nil {
 		return nil, err
@@ -92,13 +100,19 @@ func Stack(here repo.Repo, asked Options, members []Member) (*Stacked, error) {
 	if err := tidy(here); err != nil {
 		return nil, err
 	}
-	scratch, err := here.Scratch("HEAD", asked.omit)
+	scratch, err := here.Scratch(asked.revision(), asked.omit)
 	if err != nil {
 		return nil, err
 	}
 	defer scratch.Close()
 	env := scratch.Env()
 	lay := newLayout(asked)
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	lay.refPrefix = fmt.Sprintf("refs/game/stack/%x/", nonce)
+	defer func() { failure = errors.Join(failure, lay.cleanup(here)) }()
 	for _, member := range members {
 		if err := lay.add(here, env, member); err != nil {
 			return nil, err
@@ -116,6 +130,11 @@ func Stack(here repo.Repo, asked Options, members []Member) (*Stacked, error) {
 	if err := refuse(here, asked, lay, &out); err != nil {
 		return nil, err
 	}
+	// Do not publish the prepared ref if temporary refs could not be removed.
+	if err := lay.cleanup(here); err != nil {
+		return nil, err
+	}
+	lay.fetched = nil
 	if err := keep(here, asked, out); err != nil {
 		return nil, err
 	}
@@ -145,17 +164,17 @@ func NewStacked(commit string, skipped bool, members, modules []string,
 func written(
 	here repo.Repo, env []string, lay *layout, out *Stacked,
 ) error {
-	if count.Positive(len(lay.twice)) {
-		return fmt.Errorf("the go.work would use a module twice, "+
-			"which go refuses: %s; mark the member theirs if they "+
-			"are its own examples", strings.Join(lay.twice, "; "))
+	work, err := lay.written()
+	if err != nil {
+		return err
 	}
-	if count.Positive(len(lay.work)) {
-		swapped := swaps(lay.lives, lay.wanted)
-		out.work = workspace(lay.work, lay.version, swapped)
-		if err := addWork(here, env, out.work); err != nil {
+	if out.work = work; work != "" {
+		if err := addWork(here, env, work); err != nil {
 			return err
 		}
+	}
+	if err := dropLists(here, env); err != nil {
+		return err
 	}
 	tree, err := here.GitEnv(env, "write-tree")
 	if err != nil {
@@ -219,8 +238,10 @@ type layout struct {
 	// module path to the versions some member asks for.
 	lives  map[string]string
 	wanted map[string]map[string]bool
-	// version is the highest go directive any member has
-	version string
+	// version is the highest go directive any member has, and toolchain
+	// the highest toolchain line, which a workspace does not read from
+	// its members
+	version, toolchain string
 	// exclude is the sweep's prefixes, the caller's and then each
 	// member's under its name. allow is the allowances, likewise.
 	exclude []string
@@ -229,17 +250,21 @@ type layout struct {
 	patched map[string]int    // the stack's own patches laid, by member
 	// patches is the directories .game names where members' patches are
 	// kept beside patches/
-	patches []string
-	twice   []string // module paths two directories give
+	patches   []string
+	refPrefix string
+	fetched   []fetchedRef
+	revision  string   // stack source whose patch objects are read
+	twice     []string // module paths two directories give
 }
 
 // newLayout starts a layout with the caller's own exclusions.
 func newLayout(asked Options) *layout {
 	return &layout{
-		lives:   map[string]string{},
-		wanted:  map[string]map[string]bool{},
-		exclude: append([]string(nil), asked.exclude...),
-		patches: asked.patches,
+		lives:    map[string]string{},
+		wanted:   map[string]map[string]bool{},
+		exclude:  append([]string(nil), asked.exclude...),
+		patches:  asked.patches,
+		revision: asked.revision(),
 	}
 }
 
@@ -249,16 +274,27 @@ func (lay *layout) add(here repo.Repo, env []string, member Member) error {
 	if err := lay.room(here, env, member); err != nil {
 		return err
 	}
-	at := "refs/game/stack/" + member.name
+	at := lay.refPrefix + member.name
 	if _, err := here.Git(
-		"fetch", "-q", "--no-tags", member.url, "+"+member.ref+":"+at,
+		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--", member.url,
+		"+"+member.ref+":"+at,
 	); err != nil {
 		return fmt.Errorf(
-			"%s at %s from %s: %v",
-			member.name, member.ref, member.url, err,
+			"%s at %s from %s: %v; temporary ref %s may remain",
+			member.name, member.ref, member.url, err, at,
 		)
 	}
-	tree, err := here.Tree(at)
+	object, err := here.Git("rev-parse", "--verify", at)
+	if err != nil {
+		return fmt.Errorf("read fetched member: %w; "+
+			"temporary ref %s may remain", err, at)
+	}
+	lay.fetched = append(lay.fetched, fetchedRef{at, object})
+	commit, err := here.Git("rev-parse", "--verify", object+"^{commit}")
+	if err != nil {
+		return err
+	}
+	tree, err := here.Tree(commit)
 	if err != nil {
 		return err
 	}
@@ -274,12 +310,27 @@ func (lay *layout) add(here repo.Repo, env []string, member Member) error {
 	if err != nil {
 		return err
 	}
-	err = lay.takeModules(here, left, member.name, member.theirs)
+	err = lay.takeModules(inTree{here, left}, member.name, member.theirs)
 	if err != nil {
 		return err
 	}
 	lay.members = append(lay.members, member.name)
 	return nil
+}
+
+// fetchedRef is a temporary member ref and the object it held when read.
+type fetchedRef struct{ name, object string }
+
+// cleanup removes only the exact refs this operation fetched.
+func (lay *layout) cleanup(here repo.Repo) error {
+	var failure error
+	for _, ref := range lay.fetched {
+		if _, err := here.Git("update-ref", "-d", ref.name,
+			ref.object); err != nil {
+			failure = errors.Join(failure, fmt.Errorf("remove %s: %w", ref.name, err))
+		}
+	}
+	return failure
 }
 
 // leave is the member's tree as the stack leaves it. The .game and the
@@ -375,9 +426,9 @@ func (lay *layout) takeGame(
 // tutorials are its own, and often share a module path. a path two
 // directories give is kept in twice, for the stack to refuse.
 func (lay *layout) takeModules(
-	here repo.Repo, tree, name string, theirs bool,
+	from source, name string, theirs bool,
 ) error {
-	places, err := modulesIn(here, tree)
+	places, err := from.modules()
 	if err != nil {
 		return fmt.Errorf("%s: its modules: %v", name, err)
 	}
@@ -385,7 +436,7 @@ func (lay *layout) takeModules(
 		if theirs && at != "" {
 			continue
 		}
-		mod, err := here.Show(tree, at+"go.mod")
+		mod, err := from.show(at + "go.mod")
 		if err != nil {
 			continue
 		}
@@ -405,11 +456,134 @@ func (lay *layout) takeModules(
 			}
 			lay.wanted[path][version] = true
 		}
-		if version := directive(mod); higher(version, lay.version) {
-			lay.version = version
+		if said := directive(mod, "go"); higher(said, lay.version) {
+			lay.version = said
+		}
+		said := directive(mod, "toolchain")
+		if count.Positive(version.Compare(said, lay.toolchain)) {
+			lay.toolchain = said
 		}
 	}
 	return nil
+}
+
+// source is where a member's files are read from: its tree in the
+// repository, as release lays it, or its clone on disk, as build stack
+// places it.
+type source interface {
+	// modules is the directories holding a go.mod, as prefixes ending in
+	// a slash; the root is the empty string
+	modules() ([]string, error)
+	show(path string) (string, error)
+}
+
+// inTree is a member's tree in the repository.
+type inTree struct {
+	here repo.Repo
+	tree string
+}
+
+// modules is the tree's directories holding a go.mod.
+func (in inTree) modules() ([]string, error) {
+	return modulesIn(in.here, in.tree)
+}
+
+// show is a file in the tree.
+func (in inTree) show(path string) (string, error) {
+	return in.here.Show(in.tree, path)
+}
+
+// onDisk is a member's clone at dir, its files as they are on disk, and
+// the paths its .game omits.
+type onDisk struct {
+	dir  string
+	omit []string
+}
+
+// omitted is what the .game in the clone at dir omits, as release takes
+// it from the .game the patches left. a clone with no .game omits
+// nothing.
+func omitted(dir, name string) ([]string, error) {
+	game, err := os.ReadFile(filepath.Join(dir, ".game"))
+	if err != nil {
+		return nil, nil
+	}
+	var member config.Config
+	err = member.Parse(strings.NewReader(string(game)), ".game", "", false)
+	if err != nil {
+		return nil, fmt.Errorf("%s: its .game: %v", name, err)
+	}
+	return member.Omit(), nil
+}
+
+// modules is the clone's directories holding a go.mod, as release finds
+// them in the tree it lays: one a patch added counts, though git does
+// not yet track it, and what the member's omit lines leave out does not,
+// as git's own pathspec matching takes it out as it does for release.
+func (on onDisk) modules() ([]string, error) {
+	args := []string{"ls-files", "-z", "--cached", "--others",
+		"--exclude-standard", "--", "go.mod", "*/go.mod"}
+	for _, each := range on.omit {
+		args = append(args, ":(exclude)"+each)
+	}
+	listed, err := repo.At(on.dir, repo.Exec()).Raw(args...)
+	if err != nil {
+		return nil, err
+	}
+	var at []string
+	for path := range strings.SplitSeq(listed, "\x00") {
+		if path != "" {
+			at = append(at, strings.TrimSuffix(path, "go.mod"))
+		}
+	}
+	return at, nil
+}
+
+// show is a file in the clone, as it is on disk, patches laid.
+func (on onDisk) show(path string) (string, error) {
+	body, err := os.ReadFile(filepath.Join(on.dir, path))
+	return string(body), err
+}
+
+// written is the go.work for what the layout took, or empty when no
+// member is a go module. a module two directories give is refused.
+func (lay *layout) written() (string, error) {
+	if count.Positive(len(lay.twice)) {
+		return "", fmt.Errorf("the go.work would use a module twice, "+
+			"which go refuses: %s; mark the member theirs if they "+
+			"are its own examples", strings.Join(lay.twice, "; "))
+	}
+	if count.None(len(lay.work)) {
+		return "", nil
+	}
+	swapped := swaps(lay.lives, lay.wanted)
+	return workspace(lay.work, lay.version, lay.toolchain, swapped), nil
+}
+
+// WorkFor is the go.work for members placed flat under dir, each in a
+// directory of its name, read from disk as Stack reads them from their
+// trees: the go.work release would write.
+//
+// a member's omit lines leave modules out and a go.mod a patch laid is
+// in. it differs only for a go.mod git does not ignore that no patch
+// laid.
+//
+// it is empty when no member is a go module.
+func WorkFor(dir string, members []Member) (string, error) {
+	lay := newLayout(Options{})
+	for _, member := range members {
+		at := filepath.Join(dir, member.name)
+		omit, err := omitted(at, member.name)
+		if err != nil {
+			return "", err
+		}
+		err = lay.takeModules(onDisk{at, omit}, member.name,
+			member.theirs)
+		if err != nil {
+			return "", err
+		}
+	}
+	return lay.written()
 }
 
 // higher is whether go version one is above go version other. It compares
@@ -431,13 +605,10 @@ func addWork(here repo.Repo, env []string, work string) error {
 	return err
 }
 
-// refuse sweeps the commit with every member's allowances and the
+// refuse sweeps the commit's tree with every member's allowances and the
 // caller's, and looks for the setting values. any hit refuses the stack.
+// the history is not swept: it never leaves.
 func refuse(here repo.Repo, asked Options, lay *layout, out *Stacked) error {
-	history, err := sweep.History(here, out.made.commit)
-	if err != nil {
-		return fmt.Errorf("the history of %s: %w", out.made.commit, err)
-	}
 	allow := lay.allow
 	for at, kinds := range asked.allow {
 		if allow == nil {
@@ -445,18 +616,11 @@ func refuse(here repo.Repo, asked Options, lay *layout, out *Stacked) error {
 		}
 		allow[at] = append(allow[at], kinds...)
 	}
-	hits, err := sweep.Tree(
-		here, out.made.commit, asked.never, asked.author, allow,
-		lay.exclude...,
-	)
+	hits, err := swept(here, out.made.commit, asked, allow, lay.exclude)
 	if err != nil {
 		return err
 	}
-	found, err := values(here, out.made.commit, asked.values)
-	if err != nil {
-		return err
-	}
-	out.made.hits = append(append(history, hits...), found...)
+	out.made.hits = hits
 	if count.Positive(len(out.made.hits)) {
 		return fmt.Errorf("refused: %s", describe(out.made.hits))
 	}
@@ -486,14 +650,19 @@ func commit(here repo.Repo, asked Options, out *Stacked) error {
 
 // fetchMain fetches dist's main before the assembled commit is read.
 func fetchMain(here repo.Repo, dist string) error {
-	_, err := here.Git("fetch", "-q", dist, "refs/heads/main")
+	_, err := here.Git("fetch", "-q", "--", dist, "refs/heads/main")
 	return err
 }
 
-// workspace is the go.work for the member directories. version is the
-// highest go version any member asks for, 1.25 when none does. each
-// swap adds a replace line.
-func workspace(members []string, version string, swap []replace) string {
+// workspace is the go.work for the member directories. goLine is the
+// highest go version any member asks for, 1.25 when none does, and
+// toolchain the highest toolchain, written when it is newer than the go
+// line. each swap adds a replace line.
+func workspace(
+	members []string,
+	goLine, toolchain string,
+	swap []replace,
+) string {
 	var out strings.Builder
 	out.WriteString("// the stack, as one workspace: every member built\n")
 	out.WriteString("// from this clone rather than from the proxy.\n")
@@ -501,10 +670,14 @@ func workspace(members []string, version string, swap []replace) string {
 	out.WriteString(
 		"// written by game; each member keeps its own go.mod.\n",
 	)
-	if version == "" {
-		version = "1.25"
+	if goLine == "" {
+		goLine = "1.25"
 	}
-	out.WriteString("go " + version + "\n\nuse (\n")
+	out.WriteString("go " + goLine + "\n")
+	if count.Positive(version.Compare(toolchain, "go"+goLine)) {
+		out.WriteString("\ntoolchain " + toolchain + "\n")
+	}
+	out.WriteString("\nuse (\n")
 	sorted := append([]string(nil), members...)
 	sort.Strings(sorted)
 	for _, member := range sorted {
@@ -628,11 +801,10 @@ func modulesIn(here repo.Repo, tree string) ([]string, error) {
 	return at, nil
 }
 
-// directive returns a module's go version line or empty.
-func directive(mod string) string {
+// directive returns what a module's go or toolchain line says, or empty.
+func directive(mod, key string) string {
 	for _, line := range strings.Split(mod, "\n") {
-		if strings.HasPrefix(line, "go ") {
-			said := strings.TrimPrefix(line, "go ")
+		if said, ok := strings.CutPrefix(line, key+" "); ok {
 			return strings.TrimSpace(said)
 		}
 	}

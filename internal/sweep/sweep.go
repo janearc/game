@@ -1,6 +1,8 @@
 // Package sweep finds forbidden content in a tree. forbidden content
-// includes attribution in history, session urls, uuids, machine paths,
-// emails, and never-words. never-words are in never.go as salted hashes.
+// includes session urls, uuids, machine paths, emails, and never-words.
+// never-words are in never.go as salted hashes.
+//
+// sweep reads the tree, never history
 package sweep
 
 import (
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/janearc/game/internal/repo"
@@ -44,8 +47,7 @@ const sessionID = "sess" + "ion_[0-9][0-9A-Za-z]{7}"
 
 // the patterns avoid matching this source when a tree is swept.
 var (
-	trailers = regexp.MustCompile("Co-Auth" + "ored-By|Cla" + "ude-Session")
-	urls     = regexp.MustCompile(
+	urls = regexp.MustCompile(
 		"cla" + `ude\.ai|anth` + "ropic|" + sessionID,
 	)
 	uuids = regexp.MustCompile(
@@ -125,18 +127,6 @@ func Words(path string) ([]string, error) {
 	}
 }
 
-// History sweeps a revision's commit messages for attribution trailers.
-func History(here repo.Repo, rev string) ([]Hit, error) {
-	log, err := here.Git("log", rev, "--format=%B")
-	if err != nil {
-		return nil, err
-	}
-	if trailers.MatchString(log) {
-		return []Hit{Found("attribution trailers", "(history)")}, nil
-	}
-	return nil, nil
-}
-
 // allowSaid maps game terms to hit kinds. word and author are prefixes,
 // since the hit kind ends with the word or name found.
 var allowSaid = map[string]string{
@@ -193,13 +183,62 @@ func Tree(
 	allow map[string][]string,
 	exclude ...string,
 ) ([]Hit, error) {
+	return TreeAnd(here, rev, never, author, allow, nil, exclude...)
+}
+
+// TreeAnd sweeps the tree and also visits every file, including excluded
+// files. The visitor sees the same body as repo.Blobs. This lets a release
+// check setting values without reading the whole tree a second time.
+func TreeAnd(
+	here repo.Repo,
+	rev string,
+	never Never,
+	author string,
+	allow map[string][]string,
+	visit func(path, body string) error,
+	exclude ...string,
+) ([]Hit, error) {
+	return TreeAndExcept(here, rev, never, author, allow, visit, nil, exclude...)
+}
+
+// TreeAndExcept additionally excludes individual paths from the sweep.
+// The visitor still sees every file, including excluded ones.
+func TreeAndExcept(
+	here repo.Repo,
+	rev string,
+	never Never,
+	author string,
+	allow map[string][]string,
+	visit func(path, body string) error,
+	exact []string,
+	exclude ...string,
+) ([]Hit, error) {
 	sweeping := &sweeping{never: never, author: author, allow: allow}
 	if author != "" {
 		sweeping.authorRe = regexp.MustCompile(
 			`(?i)\b` + regexp.QuoteMeta(author) + `\b`,
 		)
 	}
-	if err := here.Blobs(rev, exclude, sweeping.file); err != nil {
+	if visit == nil {
+		if err := here.BlobsExcept(rev, exclude, exact, sweeping.file); err != nil {
+			return nil, err
+		}
+		return sweeping.hits, nil
+	}
+	if err := here.Blobs(rev, nil, func(file, body string) error {
+		if err := visit(file, body); err != nil {
+			return err
+		}
+		if slices.Contains(exact, file) {
+			return nil
+		}
+		for _, prefix := range exclude {
+			if strings.HasPrefix(file, prefix) {
+				return nil
+			}
+		}
+		return sweeping.file(file, body)
+	}); err != nil {
 		return nil, err
 	}
 	return sweeping.hits, nil

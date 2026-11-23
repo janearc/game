@@ -53,10 +53,10 @@ func TestAStackLeavesOutWhatIsOmitted(t *testing.T) {
 	}
 }
 
-// TestAStackRefusesTheTrailersInDistsHistory: the commit is parented on
-// dist's main, so dist's history is the stack's. Trailers there refuse
-// the stack as they refuse a release, and nothing is kept.
-func TestAStackRefusesTheTrailersInDistsHistory(t *testing.T) {
+// TestAStackIgnoresTrailersInHistory: sweep reads the tree, never history,
+// since a release is one flat commit. A trailer in a commit message
+// before the stack does not refuse it.
+func TestAStackIgnoresTrailersInHistory(t *testing.T) {
 	t.Parallel()
 	tree, dist, members := stackOf(t, "x", map[string]string{"x.txt": "x\n"})
 	past := filepath.Join(t.TempDir(), "past")
@@ -64,13 +64,8 @@ func TestAStackRefusesTheTrailersInDistsHistory(t *testing.T) {
 	trailer := "Co-Auth" + "ored-By: someone <s@example.invalid>"
 	gitIn(t, past, "commit", "-q", "--allow-empty", "-m", "old\n\n"+trailer)
 	gitIn(t, past, "push", "-q", dist, "main")
-	_, err := release.Stack(tree, stackOptions(dist), members)
-	if err == nil || !strings.Contains(err.Error(), "attribution trailers") {
-		t.Errorf("a trailer in dist's history: %v", err)
-	}
-	if kept, _ := tree.Git("rev-parse", "--verify", "-q",
-		refOf("v1")); kept != "" {
-		t.Errorf("a refused stack kept %s", kept)
+	if _, err := release.Stack(tree, stackOptions(dist), members); err != nil {
+		t.Errorf("a trailer in history refused the stack: %v", err)
 	}
 }
 

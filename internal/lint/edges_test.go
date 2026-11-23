@@ -13,6 +13,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/lint"
+	"github.com/janearc/game/internal/repo"
 )
 
 // put writes text to a file of its own in a new directory and returns
@@ -238,7 +239,7 @@ func TestAllowedHereAtTheEdges(t *testing.T) {
 func TestRunSaysADirectoryThatIsNotThere(t *testing.T) {
 	t.Parallel()
 	gone := filepath.Join(t.TempDir(), "gone")
-	if _, err := (lint.Lint{}).Run(gone); err == nil {
+	if _, err := (lint.Lint{}).Run(at(t, gone)); err == nil {
 		t.Error("a directory that is not there was linted")
 	}
 }
@@ -247,7 +248,7 @@ func TestRunLeavesTheTestsAlone(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Dir(put(t, "x_test.go", "package x\n\nfunc f() {}\n"))
 	linter := described(t, config.Ruled("comments"))
-	found, err := linter.Run(dir)
+	found, err := linter.Run(at(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,14 +288,14 @@ func executable(t *testing.T, path, script string) {
 func TestStaticcheckKeepsItsFindingLines(t *testing.T) {
 	bin := t.TempDir()
 	onPath(t, bin)
-	found, err := (lint.Lint{}).Run(t.TempDir())
+	found, err := (lint.Lint{}).Run(at(t, goFixture(t)))
 	if err != nil || len(found) != count.One ||
 		!strings.Contains(found[count.First].Text(), "did not run") {
 		t.Errorf("no staticcheck: %v, %v", found, err)
 	}
 	executable(t, filepath.Join(bin, "staticcheck"),
 		"echo 'a.go:1:2: something (SA1)'\necho 'a warning'\n")
-	found, err = (lint.Lint{}).Run(t.TempDir())
+	found, err = (lint.Lint{}).Run(at(t, goFixture(t)))
 	if err != nil || len(found) != count.One ||
 		found[count.First].Text() != "a.go:1:2: something (SA1)" {
 		t.Errorf("one finding and a warning: %v, %v", found, err)
@@ -461,17 +462,12 @@ func TestAnIndentedCommentDoesNotShout(t *testing.T) {
 	}
 }
 
+// A deleted tracked document is no longer a source to lint.
 func TestADocThatIsNotThere(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gitIn(t, dir, "init", "-q")
-	writeIn(t, dir, "gone.md", "text\n")
-	gitIn(t, dir, "add", "gone.md")
-	if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (lint.Lint{}).Run(dir); err == nil {
-		t.Error("a doc that is not there was read")
+	if _, err := (lint.Lint{}).Run(tracking(t, dir, "gone.md")); err != nil {
+		t.Errorf("a deleted document stopped lint: %v", err)
 	}
 }
 
@@ -580,27 +576,32 @@ func TestCommentParagraphsAtTheEdges(t *testing.T) {
 	}
 }
 
-// gitIn runs git in dir, failing the test if it fails.
-func gitIn(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
+// of the files git lists, testdata's are left out, wherever it sits.
 func TestTrackedLeavesOutTestdata(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gitIn(t, dir, "init", "-q")
-	for _, rel := range []string{"a.md", "testdata/x.md",
-		"sub/testdata/y.md"} {
+	listed := []string{"a.md", "testdata/x.md", "sub/testdata/y.md"}
+	for _, rel := range listed {
 		writeIn(t, dir, rel, "synergy\n")
 	}
-	got := filesFound(t, dir)
+	got := filesFound(t, tracking(t, dir, listed...))
 	if strings.Join(got, ",") != "a.md" {
 		t.Errorf("tracked %q; want a.md", got)
+	}
+}
+
+// the anti-test: a file whose name begins with a space is linted under
+// its own name, not under the name without the space. the listing is
+// read untrimmed, so the first file git lists keeps its space; the file
+// of the same name without one is clean, and is not read in its place.
+func TestTrackedKeepsALeadingSpaceInAName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeIn(t, dir, " notes.md", "synergy\n")
+	writeIn(t, dir, "notes.md", "plain\n")
+	got := filesFound(t, tracking(t, dir, " notes.md", "notes.md"))
+	if strings.Join(got, ",") != " notes.md" {
+		t.Errorf("tracked %q; want the file with the space alone", got)
 	}
 }
 
@@ -611,18 +612,18 @@ func TestWalkedLeavesOutWhatARepoWould(t *testing.T) {
 		"testdata/a.md", "vendor/a.md", "sub/bin/a.md", "keep.md"} {
 		writeIn(t, dir, rel, "synergy\n")
 	}
-	got := filesFound(t, dir)
+	got := filesFound(t, at(t, dir))
 	if strings.Join(got, ",") != "keep.md" {
 		t.Errorf("walked %q; want keep.md", got)
 	}
 }
 
-// filesFound is the files of dir the lint reads, those a banned word in
-// each of them is found in, by name.
-func filesFound(t *testing.T, dir string) []string {
+// filesFound is the files of here the lint reads, those a banned word
+// in each of them is found in, by name.
+func filesFound(t *testing.T, here repo.Repo) []string {
 	t.Helper()
 	linter := described(t, config.Ruled("words", "synergy"))
-	found, err := linter.Run(dir)
+	found, err := linter.Run(here)
 	if err != nil {
 		t.Fatal(err)
 	}

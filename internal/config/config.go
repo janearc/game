@@ -6,9 +6,22 @@
 // each line is "key value" or "key = value". # starts a comment and ~ is
 // home. a "project NAME" line opens a block of indented lines.
 //
+// a `var NAME VALUE` line makes $NAME, or ${NAME}, in the values of the
+// same file; so do the author, name, license and words lines. $$ is a
+// dollar. a hook line, `hook VERB :: COMMAND`, is the dotfile's only, and
+// game leaves the variables in its command to the shell it runs it in.
+//
 // pzm reads the grammar into the file type declared in file.go: keys are
 // lowercase, a block's lines are indented with tabs, spaces or both,
 // and a command follows " :: ". this package settles what lines mean.
+//
+// a gomaxprocs line, `gomaxprocs N`, may be in the dotfile or a .game: it
+// holds what game starts to N processors. a .game's wins over the
+// dotfile's, as every line .game says does.
+//
+// a timeout line, `timeout 30m`, is how long a project's tests may take.
+// game gives it to every go test it starts as -timeout=30m. the value is
+// a go duration above zero. without the line go's own ten minutes stand.
 //
 // the sweep's word list comes from the dotfile only. lint lines in the
 // repository replace the dotfile's. a line that cannot stand is an error
@@ -20,7 +33,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"github.com/janearc/game/internal/count"
 	"io"
 	"os"
 	"path/filepath"
@@ -28,12 +40,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/janearc/game/internal/count"
 )
 
 // Config is every setting game knows. Load reads it from your dotfile
 // and the repository's .game; each setting is asked for by a method.
 type Config struct {
-	// the name the bounce refuses in the third person
+	// your name: sweep and release refuse it in what ships, stick
+	// claims with it, hooks get it as $author
 	author   string
 	words    string             // the sweep's word list, one per line
 	name     string             // the project, from .game's name line
@@ -51,9 +67,10 @@ type Config struct {
 	// sweepAllow is, per file, the kinds of sweep hit the repository means
 	// to carry. other kinds in the same file are still found.
 	sweepAllow map[string][]string
-	// license is a path to the one license every release carries. it
-	// lives in your config, not in a repository.
-	license string
+	// license is a path to the one license every release carries. Its
+	// provenance determines whether a release reads it from HEAD.
+	license            string
+	licenseFromProject bool
 	// the lint, as described; none described is no lint
 	lint    []Rule
 	targets []Target // builds described beyond go's own, by name
@@ -61,10 +78,25 @@ type Config struct {
 	runs []Target
 	// settings the repository needs, declared in .game
 	needs []Need
-	stack []Member // a stack's members, name and ref, in order
+	// settings the repository takes when they are set and goes without
+	// when they are not, declared in .game
+	wants []Want
+	// minGame is the least game wanted, from the dotfile or .game, the
+	// .game's winning; asksGame is whether either said, and askedBy
+	// which file's line stands.
+	minGame  Version
+	asksGame bool
+	askedBy  string
+	stack    []Member // a stack's members, name and ref, in order
+	// includes is the stacks this one includes, name and ref, in order.
+	// their members are this stack's, laid after its own.
+	includes []Member
 	// patches is the directories, in the repository, where the stack keeps
 	// members' patches beside patches/: NAME under each, from .game only
 	patches []string
+	// gpu is the package patterns whose tests drive the GPU, from .game
+	// only
+	gpu []string
 	// theirs is the members marked theirs: someone else's code, whose
 	// addresses, urls, uuids and paths a release does not hold against it
 	theirs []string
@@ -73,14 +105,57 @@ type Config struct {
 	// rapidChecks is how many checks a property test runs under game
 	// check. zero keeps the library's own default.
 	rapidChecks int
+	// gomaxprocs is the most processors what game starts may use, from
+	// the dotfile or .game, the .game's winning. zero means neither said.
+	gomaxprocs int
+	// timeout is how long the project's tests may take, given to go
+	// test as -timeout. zero means no line: go's own limit stands.
+	timeout time.Duration
 	// floor is the builder's coverage floor, from the dotfile; own is the
 	// project's, from .game, never below floor. coverAllow is the files
 	// the project leaves out of the floor, with why.
 	floor, own floorLine
 	coverAllow map[string]string
+	// vars are the dotfile's vars as `NAME=VALUE`, in the order said. a
+	// hook's command is given them. a repository's never come here, so
+	// it cannot change what your command means.
+	vars []string
+	// hooks are the commands to run after a verb, from the dotfile only
+	hooks []Hook
+	// warnings are what reading the repository's .game5 read past
+	warnings []Warning
 }
 
-// Author is the name the bounce refuses in the third person.
+// Hook is a command the dotfile has game run after a verb has succeeded:
+//
+//	hook release :: say-so "released $name $release"
+//
+// game does not read the command's variables. the shell does, from the
+// environment game gives it.
+type Hook struct {
+	verb    string
+	command string
+	where   string
+}
+
+// Verb is the verb the hook runs after.
+func (hook Hook) Verb() string { return hook.verb }
+
+// Command is the command the shell is given, as the dotfile says it.
+func (hook Hook) Command() string { return hook.command }
+
+// Where is the file and line the hook was said on, as file:line.
+func (hook Hook) Where() string { return hook.where }
+
+// Hooks are the commands to run after a verb, in the order they were said.
+func (cfg Config) Hooks() []Hook { return cfg.hooks }
+
+// VarEnv is the dotfile's vars as `NAME=VALUE`, for the environment a hook
+// runs in.
+func (cfg Config) VarEnv() []string { return cfg.vars }
+
+// Author is your name: sweep and release refuse it in what ships, stick
+// claims a repository with it and needs it, and hooks get it as $author.
 func (cfg Config) Author() string { return cfg.author }
 
 // Words is the path of the sweep's word list, one word per line.
@@ -96,7 +171,20 @@ func (cfg Config) Dotfile() string { return cfg.dotfile }
 func (cfg Config) Exclude() []string { return cfg.exclude }
 
 // Omit is the files and directories left out of every release.
-func (cfg Config) Omit() []string { return cfg.omit }
+func (cfg Config) Omit() []string {
+	if project, ok := cfg.Mine(); ok && project.quiet {
+		return slices.Concat(cfg.omit, []string{".game", ".mutants"})
+	}
+	return cfg.omit
+}
+
+// ExcludeExact is the individual files a quiet project does not sweep.
+func (cfg Config) ExcludeExact() []string {
+	if project, ok := cfg.Mine(); ok && project.quiet {
+		return []string{".game", ".mutants"}
+	}
+	return nil
+}
 
 // SweepAllow is, per file, the kinds of sweep hit the repository means
 // to carry.
@@ -104,6 +192,9 @@ func (cfg Config) SweepAllow() map[string][]string { return cfg.sweepAllow }
 
 // License is the path of the one license every release carries.
 func (cfg Config) License() string { return cfg.license }
+
+// ProjectLicense says whether the repository supplied the license path.
+func (cfg Config) ProjectLicense() bool { return cfg.licenseFromProject }
 
 // Lint is the lint as described; none described is no lint.
 func (cfg Config) Lint() []Rule { return cfg.lint }
@@ -117,14 +208,34 @@ func (cfg Config) Runs() []Target { return cfg.runs }
 // Needs is the settings the repository declares it needs.
 func (cfg Config) Needs() []Need { return cfg.needs }
 
+// Wants is the settings the repository declares it takes when they are
+// set.
+func (cfg Config) Wants() []Want { return cfg.wants }
+
 // Stack is a stack's members, name and ref, in order.
 func (cfg Config) Stack() []Member { return cfg.stack }
+
+// Includes is the stacks this one includes, name and ref, in order. Each
+// is a stack of its own, whose members are this stack's.
+func (cfg Config) Includes() []Member { return cfg.includes }
+
+// Stacked is the config with its stack and its theirs replaced and no
+// includes: the stack with each include's members laid in it.
+func (cfg Config) Stacked(members []Member, theirs []string) Config {
+	cfg.stack, cfg.theirs, cfg.includes = members, theirs, nil
+	return cfg
+}
 
 // Member is one member of a stack as .game names it: the repository
 // and the tag or branch to take.
 type Member struct {
 	name string
 	ref  string
+}
+
+// NewMember is a member of this name, to be taken at this ref.
+func NewMember(name, ref string) Member {
+	return Member{name: name, ref: ref}
 }
 
 // Name is the member's name, which is the directory it is laid in.
@@ -137,6 +248,10 @@ func (member Member) Ref() string { return member.ref }
 // beside patches/.
 func (cfg Config) Patches() []string { return cfg.patches }
 
+// GPU is the package patterns, inside the repository, whose tests drive
+// the GPU. A test run that reaches one holds a gpu lane.
+func (cfg Config) GPU() []string { return cfg.gpu }
+
 // Theirs is the members marked theirs.
 func (cfg Config) Theirs() []string { return cfg.theirs }
 
@@ -147,7 +262,15 @@ func (cfg Config) Set() map[string]string { return cfg.set }
 // check; zero keeps the library's own default.
 func (cfg Config) RapidChecks() int { return cfg.rapidChecks }
 
-// Project is one project's block in your dotfile: its two remotes and the
+// Gomaxprocs is the most processors game lets what it starts use, from
+// the dotfile; zero means the dotfile did not say.
+func (cfg Config) Gomaxprocs() int { return cfg.gomaxprocs }
+
+// Timeout is how long the project's tests may take, as go test's
+// -timeout; zero means no line said, and go's own limit stands.
+func (cfg Config) Timeout() time.Duration { return cfg.timeout }
+
+// Project is one project's block in your dotfile: its remotes and the
 // values it is given.
 //
 // The project is the unit because one machine builds several, and a key
@@ -162,22 +285,38 @@ func (cfg Config) RapidChecks() int { return cfg.rapidChecks }
 //
 // The repository says which block is its own, with name in .game, and
 // nothing in the repository ever holds a remote or a value.
+//
+// A block may say several roads and several dists. game never chooses
+// among them: a verb that needs one asks which.
 type Project struct {
-	// road is the dirty remote, which takes every commit: game push.
-	road string
+	// roads are the dirty remotes, which take every commit: game push.
+	roads []string
 
-	// dist is the clean remote, which only game release push sends to.
-	dist string
+	// dists are the clean remotes, which only game release push sends to.
+	dists []string
+
+	// defaultRoad and defaultDist are the ones marked default, or empty.
+	defaultRoad, defaultDist string
 
 	// set is the values this project is given, over the dotfile's.
-	set map[string]string
+	set   map[string]string
+	quiet bool
 }
 
-// Road is the dirty remote, which takes every commit.
-func (project Project) Road() string { return project.road }
+// DefaultRoad is the road marked default, or empty. a verb that needs one
+// road and is not told which uses it.
+func (project Project) DefaultRoad() string { return project.defaultRoad }
 
-// Dist is the clean remote, which only a release push sends to.
-func (project Project) Dist() string { return project.dist }
+// DefaultDist is the dist marked default, or empty.
+func (project Project) DefaultDist() string { return project.defaultDist }
+
+// Roads are the dirty remotes, which take every commit, in the order the
+// block says them.
+func (project Project) Roads() []string { return project.roads }
+
+// Dists are the clean remotes, which only a release push sends to, in the
+// order the block says them.
+func (project Project) Dists() []string { return project.dists }
 
 // Need is a setting a repository declares it needs, and why. if you
 // haven't set it, game tells you what to set before anything runs. the
@@ -194,6 +333,22 @@ func (need Need) Name() string { return need.name }
 
 // Why is why the repository needs it.
 func (need Need) Why() string { return need.why }
+
+// Want is a setting a repository takes when you have set it, and why.
+// game passes it to runs and targets as it passes a need. unset, nothing
+// is passed and nothing is refused: the repository has its own default.
+//
+//	wants SLAYER_SHELF where the shelf is, when not shelf/ in the tree
+type Want struct {
+	name string
+	why  string
+}
+
+// Name is the setting wanted.
+func (want Want) Name() string { return want.name }
+
+// Why is why the repository wants it.
+func (want Want) Why() string { return want.why }
 
 // Target is a build, or a run, described in the config: a name, the
 // directory each step runs in, and the steps in order, one per line:
@@ -242,6 +397,9 @@ func (step Step) Args() []string { return step.args }
 //	                       release and verify refuse a harden finding
 //	lint words a b c       words banned from code and docs
 //	lint allow FILE name   that one file is not held to that one rule
+//	lint skip PATH         lint reads nothing under PATH, a file or a
+//	                       directory: vendored code, someone else's.
+//	                       release, build and tests still take it
 type Rule struct {
 	name string
 	args []string
@@ -255,6 +413,19 @@ func Ruled(name string, args ...string) Rule {
 
 // Name is the rule's name.
 func (rule Rule) Name() string { return rule.name }
+
+// isRule is whether a lint line holds files to something: every one but
+// an allowance, which only lets a file off a rule, and a skip, which
+// only takes a path out of the lint.
+func isRule(rule Rule) bool {
+	return rule.name != "allow" && rule.name != "skip"
+}
+
+// perPath is whether a lint line is kept once for each path it names, as
+// an allowance and a skip are, rather than once for its name.
+func perPath(rule Rule) bool {
+	return !isRule(rule) && count.Positive(len(rule.args))
+}
 
 // Args is the rule's arguments.
 func (rule Rule) Args() []string { return rule.args }
@@ -276,16 +447,16 @@ var numeric = map[string]bool{
 // the smallest from any member. word lists are merged. rules without
 // arguments are on if any member has them. allowances are merged per
 // file.
+//
+// a tab is the widest from any member: it leaves a line less room.
 func Strictest(sets ...[]Rule) []Rule {
 	var order []string
 	held := map[string]Rule{}
 	for _, set := range sets {
 		for _, rule := range set {
 			key := rule.name
-			allowing := rule.name == "allow" &&
-				count.Positive(len(rule.args))
-			if allowing {
-				key = "allow " + rule.args[first]
+			if perPath(rule) {
+				key = rule.name + " " + rule.args[first]
 			}
 			was, seen := held[key]
 			if !seen {
@@ -296,6 +467,10 @@ func Strictest(sets ...[]Rule) []Rule {
 			switch {
 			case numeric[rule.name]:
 				if less(rule.args, was.args) {
+					held[key] = rule
+				}
+			case rule.name == "tab":
+				if less(was.args, rule.args) {
 					held[key] = rule
 				}
 			case rule.name == "words", rule.name == "abbreviations":
@@ -363,6 +538,27 @@ func allowance(at line, words []string) (*Rule, error) {
 	return &Rule{name: "allow", args: words[second:]}, nil
 }
 
+// skipWords is the words a lint skip line has: skip and the path, as the
+// line is defined.
+const skipWords = 2
+
+// skipping is one "lint skip PATH" line. it needs one path inside the
+// repository and not the repository itself; it is kept cleaned, with
+// slashes.
+func skipping(at line, words []string) (*Rule, error) {
+	wrong := at.errorf("lint skip wants one path inside the " +
+		"repository, as \"lint skip third_party/gogpu\"")
+	if len(words) != skipWords {
+		return nil, wrong
+	}
+	path := filepath.Clean(words[second])
+	if !filepath.IsLocal(path) || path == "." {
+		return nil, wrong
+	}
+	return &Rule{name: "skip", args: []string{filepath.ToSlash(path)}},
+		nil
+}
+
 // union is every word from both lists, once, in first seen order.
 func union(one, other []string) []string {
 	seen := map[string]bool{}
@@ -386,6 +582,7 @@ var sweepKinds = []string{
 // rules is the lint names game knows.
 var rules = []string{
 	"width",
+	"tab",
 	"rows",
 	"paragraph",
 	"comments",
@@ -409,13 +606,15 @@ func defaults(home, repo string) Config {
 }
 
 // Load reads the defaults, then the dotfile under whose, then the
-// repository's .game. a missing file is skipped and a malformed one is an
-// error.
+// repository's .game, then its .game5 directory. a missing file is skipped
+// and a malformed one is an error; what .game5 reads past is in Warnings.
 //
 // ~ expands against home, which is not always whose.
 //
-// lint lines in the repository replace the dotfile's. the dotfile's lint is
-// used when the repository has none.
+// lint rules in the repository replace the dotfile's. the dotfile's rules
+// are used when the repository has none; an allowance is no rule, so a
+// .game that only allows keeps the dotfile's rules, its allowances beside
+// them.
 func Load(whose, home, repo string) (Config, error) {
 	cfg := defaults(home, repo)
 	dotfile := filepath.Join(whose, ".config", "game", "config")
@@ -429,11 +628,14 @@ func Load(whose, home, repo string) (Config, error) {
 	); err != nil {
 		return cfg, err
 	}
+	if err := cfg.foldGame5(repo, home); err != nil {
+		return cfg, err
+	}
 	if err := cfg.patchesBesideMembers(); err != nil {
 		return cfg, err
 	}
-	if count.None(len(cfg.lint)) {
-		cfg.lint = mine
+	if !slices.ContainsFunc(cfg.lint, isRule) {
+		cfg.lint = slices.Concat(mine, cfg.lint)
 	}
 	cfg.dotfile = dotfile
 	cfg.named, cfg.namedBy = named(cfg.name, repo)
@@ -518,16 +720,18 @@ func (cfg Config) NoBlock() error {
 	)
 }
 
-// Remotes maps each project's name to its dist when clean is true, and to its
-// road otherwise. projects with none are left out.
-func (cfg Config) Remotes(clean bool) map[string]string {
-	out := map[string]string{}
+// Remotes maps each project's name to its dists when clean is true, and to
+// its roads otherwise, in the order the block says them. projects with
+// none are left out.
+func (cfg Config) Remotes(clean bool) map[string][]string {
+	out := map[string][]string{}
 	for name, project := range cfg.projects {
-		if url := project.road; !clean && url != "" {
-			out[name] = url
+		urls := project.roads
+		if clean {
+			urls = project.dists
 		}
-		if url := project.dist; clean && url != "" {
-			out[name] = url
+		if count.Positive(len(urls)) {
+			out[name] = slices.Clone(urls)
 		}
 	}
 	return out
@@ -590,8 +794,10 @@ func (cfg *Config) Parse(
 	}
 	read := reading{
 		cfg: cfg, path: path, home: home, words: words,
+		scope: newScope(path, got),
 	}
 	read.fold(got)
+	read.refused = append(read.refused, read.scope.refused...)
 	slices.SortStableFunc(read.refused, func(one, other refusal) int {
 		return cmp.Compare(one.at, other.at)
 	})
@@ -609,6 +815,7 @@ type reading struct {
 	path    string
 	home    string
 	words   bool
+	scope   *scope
 	refused []refusal
 }
 
@@ -620,18 +827,22 @@ type refusal struct {
 
 // fold reads every line of the file into the config.
 func (read *reading) fold(got file) {
+	read.vars(got.Var)
 	read.one("author", got.Author, "", setAuthor)
 	read.one("license", got.License, "", setLicense)
 	read.one("words", got.Words, "", setWords)
 	read.one("name", got.Name, "", setName)
+	read.one("game", got.Game, "", setGame)
 	read.each("road", got.Road, "", setRemote)
 	read.each("dist", got.Dist, "", setRemote)
 	read.each("public", got.Public, "", setPublic)
 	read.each("exclude", got.Exclude, "", setExclude)
 	read.each("omit", got.Omit, "", setOmit)
 	read.each("stack", got.Stack, "", setStack)
+	read.each("include", got.Include, "", setInclude)
 	read.each("patches", got.Patches, "", setPatches)
 	read.each("needs", got.Needs, "", setNeeds)
+	read.each("wants", got.Wants, "", setWants)
 	read.each("set", got.Set, "", setValue)
 	read.each("target", got.Target, "", setTarget)
 	read.each("run", got.Run, "", setTarget)
@@ -639,9 +850,39 @@ func (read *reading) fold(got file) {
 	read.each("lint", got.Lint, "", setLint)
 	read.one("rapid", got.Rapid, "", setRapid)
 	read.each("cover", got.Cover, "", setCover)
+	read.each("gpu", got.GPU, "", setGPU)
+	read.each("hook", got.Hook, "", setHook)
+	read.one("gomaxprocs", got.Gomaxprocs, "", setGomaxprocs)
+	read.one("timeout", got.Timeout, "", setTimeout)
 	for _, block := range got.Project {
 		read.project(block)
 	}
+}
+
+// vars reads the file's var lines, every one before any value is used. the
+// dotfile's are kept for the environment of a hook.
+func (read *reading) vars(lines []spoken) {
+	read.scope.settle(lines)
+	if !read.words {
+		return
+	}
+	for _, said := range lines {
+		name, _, _ := strings.Cut(said.Value, " ")
+		got, resolved := read.scope.done[name]
+		if resolved && read.scope.names[name].at == said.At {
+			read.cfg.vars = append(read.cfg.vars, name+"="+got)
+		}
+	}
+}
+
+// expanded is a line's value with its variables read, and whether they
+// could be. a refusal is recorded where they could not.
+func (read *reading) expanded(key string, said spoken) (string, bool) {
+	where := site{at: said.At, key: key}
+	if named, held := read.scope.names[key]; held && named.at == said.At {
+		return read.scope.value(key, where, nil)
+	}
+	return read.scope.text(said.Value, where, nil)
 }
 
 // each reads every line of a key that may be said more than once.
@@ -663,7 +904,11 @@ func (read *reading) one(key string, said spoken, open string, set setter) {
 		path: read.path, at: said.At, key: key, open: open,
 		words: read.words, home: read.home, tail: said.Tail,
 	}
-	value := expand(said.Value, read.home)
+	text, ok := read.expanded(key, said)
+	if !ok {
+		return
+	}
+	value := expand(text, read.home)
 	if err := set(read.cfg, at, key, value); err != nil {
 		read.refused = append(read.refused, refusal{said.At, err})
 	}
@@ -676,13 +921,29 @@ func (read *reading) project(block project) {
 		path: read.path, at: block.Name.At, key: "project",
 		words: read.words, home: read.home,
 	}
-	name := expand(block.Name.Value, read.home)
+	text, ok := read.expanded("project", block.Name)
+	if !ok {
+		return
+	}
+	name, option, hasOption := strings.Cut(expand(text, read.home), " ")
+	if hasOption && option != "quiet" {
+		read.refused = append(read.refused, refusal{
+			at.at,
+			at.errorf("project's only option is quiet, not %q", option),
+		})
+		return
+	}
 	if err := read.cfg.openProject(at, name); err != nil {
 		read.refused = append(read.refused, refusal{at.at, err})
 		return
 	}
-	read.one("road", block.Road, name, setRemote)
-	read.one("dist", block.Dist, name, setRemote)
+	if hasOption {
+		project := read.cfg.projects[name]
+		project.quiet = true
+		read.cfg.projects[name] = project
+	}
+	read.each("road", block.Road, name, setRemote)
+	read.each("dist", block.Dist, name, setRemote)
 	read.each("set", block.Set, name, setValue)
 }
 
@@ -715,8 +976,9 @@ func setAuthor(cfg *Config, _ line, _, val string) error {
 }
 
 // setLicense is the license line.
-func setLicense(cfg *Config, _ line, _, val string) error {
+func setLicense(cfg *Config, at line, _, val string) error {
 	cfg.license = val
+	cfg.licenseFromProject = !at.words
 	return nil
 }
 
@@ -742,9 +1004,19 @@ func setName(cfg *Config, at line, _, val string) error {
 	return nil
 }
 
-// setRemote is a road or a dist, inside a project block in the dotfile.
-func setRemote(cfg *Config, at line, key, val string) error {
+// defaultMark is the word after road or dist that makes that remote the
+// block's default.
+const defaultMark = "default "
+
+// remoteHere refuses a road or a dist that is in the wrong place or says
+// nothing: in a repository, outside a block, or empty.
+func remoteHere(at line, key, val string) error {
 	if !at.words {
+		if strings.HasPrefix(val, defaultMark) {
+			return at.errorf("the default is yours to choose, in " +
+				"~/.config/game/config; a repository never " +
+				"holds a remote")
+		}
 		return at.errorf(
 			"%s is the builder's, in "+
 				"~/.config/game/config "+
@@ -766,7 +1038,27 @@ func setRemote(cfg *Config, at line, key, val string) error {
 	if val == "" {
 		return at.errorf("%s wants a url", key)
 	}
-	if first, _, cut := strings.Cut(val, " "); cut && first == at.open {
+	if val == strings.TrimSpace(defaultMark) {
+		return at.errorf("default wants a path after it, as in %s "+
+			"default PATH; write ./default for a path named "+
+			"default", key)
+	}
+	return nil
+}
+
+// setRemote is a road or a dist, inside a project block in the dotfile.
+// `road default PATH` also makes it the block's default road.
+func setRemote(cfg *Config, at line, key, val string) error {
+	if err := remoteHere(at, key, val); err != nil {
+		return err
+	}
+	path, marked := strings.CutPrefix(val, defaultMark)
+	if marked {
+		path = expand(strings.TrimSpace(path), at.home)
+	} else {
+		path = val
+	}
+	if first, _, cut := strings.Cut(path, " "); cut && first == at.open {
 		return at.errorf(
 			"the block already names "+
 				"%s; %s takes the url alone",
@@ -775,12 +1067,74 @@ func setRemote(cfg *Config, at line, key, val string) error {
 		)
 	}
 	held := cfg.projects[at.open]
-	if key == "road" {
-		held.road = val
-	} else {
-		held.dist = val
+	if err := held.add(at, key, path, marked); err != nil {
+		return err
 	}
 	cfg.projects[at.open] = held
+	return nil
+}
+
+// add keeps a road or a dist in the block, in the order said, and makes
+// it the block's default when it is marked. a block has one default of
+// each.
+func (project *Project) add(at line, key, path string, marked bool) error {
+	urls, chosen := &project.roads, &project.defaultRoad
+	if key == "dist" {
+		urls, chosen = &project.dists, &project.defaultDist
+	}
+	if slices.Contains(*urls, path) {
+		return at.errorf("%s is named twice in the block for %s",
+			path, at.open)
+	}
+	if marked && *chosen != "" {
+		return at.errorf("a second default %s: %s is already the "+
+			"default of the block for %s", key, *chosen, at.open)
+	}
+	if marked {
+		*chosen = path
+	}
+	*urls = append(*urls, path)
+	return nil
+}
+
+// setHook is a command to run after a verb, in the dotfile only: it runs
+// on your machine, so a repository's say-so is no part of it.
+func setHook(cfg *Config, at line, _, val string) error {
+	if !at.words {
+		return at.errorf("a hook runs commands on your machine, so " +
+			"it is yours to write, in ~/.config/game/config; a " +
+			"repository's .game may not")
+	}
+	where := fmt.Sprintf("%s:%d", at.path, at.at)
+	cfg.hooks = append(cfg.hooks,
+		Hook{verb: val, command: at.tail, where: where})
+	return nil
+}
+
+// setGomaxprocs is "gomaxprocs N", the most processors what game starts may
+// use, from the dotfile or a .game; a .game's wins (both may be said from any
+// game file).
+func setGomaxprocs(cfg *Config, at line, _, val string) error {
+	procs, err := strconv.Atoi(val)
+	whole := err == nil && val == strconv.Itoa(procs)
+	if !whole || !count.Positive(procs) {
+		return at.errorf("gomaxprocs takes a whole number of at " +
+			"least 1: gomaxprocs 2")
+	}
+	cfg.gomaxprocs = procs
+	return nil
+}
+
+// setTimeout is "timeout 30m", how long the project's tests may
+// take, from the dotfile or a .game; a .game's wins. it is a go duration
+// above zero, as time.ParseDuration reads it.
+func setTimeout(cfg *Config, at line, _, val string) error {
+	limit, err := time.ParseDuration(val)
+	if err != nil || !count.Positive(int(limit)) {
+		return at.errorf("timeout takes a go duration above zero, " +
+			"as 90s, 30m or 1h30m: timeout 30m")
+	}
+	cfg.timeout = limit
 	return nil
 }
 
@@ -824,18 +1178,54 @@ func setStack(cfg *Config, at line, _, val string) error {
 			"\"stack NAME REF theirs\" for someone else's code")
 	}
 	name, ref := words[first], words[second]
-	// a member's name is a directory under bin/stack that game removes
-	// and clones again, so it may not climb out or be hidden; and git
-	// reads it as a pathspec, so it holds no glob to reach another's.
-	if name == "" || strings.ContainsAny(name, `/\*?[`) ||
-		strings.HasPrefix(name, ".") {
-		return at.errorf("a stack member's name is one plain "+
-			"directory, not %q", name)
+	if err := cfg.refuseName(at, name); err != nil {
+		return err
 	}
 	cfg.stack = append(cfg.stack, Member{name: name, ref: ref})
 	if len(words) == nameRefAndTheirs {
 		cfg.theirs = append(cfg.theirs, name)
 	}
+	return nil
+}
+
+// refuseName is the refusal of a name a stack line or an include line
+// may not give, or nil. a member's name is a directory under bin/stack
+// that game removes and clones again, so it may not climb out or be
+// hidden; and git reads it as a pathspec, so it holds no glob.
+//
+// an include's name is a ref under refs/game/include. a name is in the
+// stack once, as a member or as an include: members are laid flat under
+// their names, so two of one name are one directory.
+func (cfg Config) refuseName(at line, name string) error {
+	if name == "" || strings.ContainsAny(name, `/\*?[`) ||
+		strings.HasPrefix(name, ".") {
+		return at.errorf("a stack member's name is one plain "+
+			"directory, not %q", name)
+	}
+	for _, held := range slices.Concat(cfg.stack, cfg.includes) {
+		if held.name == name {
+			return at.errorf("%s is in the stack already", name)
+		}
+	}
+	return nil
+}
+
+// setInclude is a stack this one includes, name and ref, in .game only.
+// its members are built as this stack's.
+//
+// an include is kept apart from the members, so a .game5 that reads its
+// folders in another order than the .game says its lines holds the same.
+func setInclude(cfg *Config, at line, _, val string) error {
+	if at.words {
+		return at.errorf("an include is a repository's; the " +
+			"dotfile says where each stack lives")
+	}
+	words := strings.Fields(val)
+	if err := cfg.refuseName(at, words[first]); err != nil {
+		return err
+	}
+	cfg.includes = append(cfg.includes,
+		Member{name: words[first], ref: words[second]})
 	return nil
 }
 
@@ -883,6 +1273,24 @@ func setPatches(cfg *Config, at line, _, val string) error {
 	return nil
 }
 
+// setGPU is a package pattern inside the repository whose tests drive the
+// GPU, as ./gpu or ./gpu/..., in .game only: the project knows which of
+// its packages do.
+func setGPU(cfg *Config, at line, _, val string) error {
+	if at.words {
+		return at.errorf("gpu packages are a repository's; " +
+			"name them in its .game")
+	}
+	dir := strings.TrimSuffix(val, "/...")
+	if !strings.HasPrefix(val, ".") || !filepath.IsLocal(dir) &&
+		dir != "." {
+		return at.errorf("gpu wants a package pattern inside the "+
+			"repository, as \"gpu ./gpu/...\"; not %q", val)
+	}
+	cfg.gpu = append(cfg.gpu, val)
+	return nil
+}
+
 // patchesBesideMembers refuses a patches directory inside a stack
 // member's. game lays members under their names, so a place there would
 // read the member's own files as the stack's patches. stack lines can
@@ -925,6 +1333,78 @@ func setNeeds(cfg *Config, at line, _, val string) error {
 	return nil
 }
 
+// setWants is a setting the repository takes when it is set, and why.
+func setWants(cfg *Config, at line, _, val string) error {
+	if at.words {
+		return at.errorf("wants is a repository's declaration; " +
+			"the dotfile gives values with set")
+	}
+	name, why, _ := strings.Cut(val, " ")
+	cfg.wants = append(cfg.wants, Want{name: name, why: why})
+	return nil
+}
+
+// the two names a refusal gives the file that asked for a game.
+const (
+	askedByDotfile = "your game config"
+	askedByGame    = ".game"
+)
+
+// setGame is the least game wanted, as `MAJOR.MINOR.PATCH`, from the
+// dotfile or a .game; a .game's wins (both may be said from any game
+// file), and the file whose line stands is kept.
+func setGame(cfg *Config, at line, _, val string) error {
+	least, ok := ParseVersion(val)
+	if !ok {
+		return at.errorf(
+			"game wants MAJOR.MINOR.PATCH, "+
+				"such as game 0.5.0, and not %q", val,
+		)
+	}
+	cfg.minGame, cfg.asksGame = least, true
+	cfg.askedBy = askedByGame
+	if at.words {
+		cfg.askedBy = askedByDotfile
+	}
+	return nil
+}
+
+// MinGame is the least game the files say they need, and whether either
+// said so.
+func (cfg Config) MinGame() (Version, bool) {
+	return cfg.minGame, cfg.asksGame
+}
+
+// AskedBy names the file whose game line MinGame gives: "your game
+// config" or ".game".
+func (cfg Config) AskedBy() string { return cfg.askedBy }
+
+// GameAsked is the game a file's own top-level game line asks for, and
+// whether it has one. it reads no other line, so it still answers for a
+// file this game cannot parse, which is how an older game can say it is
+// too old and not name the first key it does not know.
+func GameAsked(path string) (Version, bool) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return Version{}, false
+	}
+	for _, text := range strings.Split(string(body), "\n") {
+		if text != strings.TrimLeft(text, " \t") {
+			continue
+		}
+		spaced := strings.ReplaceAll(text, "\t", " ")
+		key, val, _ := strings.Cut(spaced, " ")
+		if key != "game" {
+			continue
+		}
+		val = strings.TrimPrefix(strings.TrimSpace(val), "=")
+		if least, ok := ParseVersion(strings.TrimSpace(val)); ok {
+			return least, true
+		}
+	}
+	return Version{}, false
+}
+
 // setValue sets a value from the dotfile for a project or globally.
 func setValue(cfg *Config, at line, _, val string) error {
 	if !at.words {
@@ -932,7 +1412,7 @@ func setValue(cfg *Config, at line, _, val string) error {
 			"a value never lives " +
 				"in a repository; set it in " +
 				"~/.config/game/config, and " +
-				"declare it here with needs",
+				"declare it here with needs or wants",
 		)
 	}
 	name, value, _ := strings.Cut(val, " ")
@@ -1024,8 +1504,12 @@ func setLint(cfg *Config, at line, _, val string) error {
 		)
 	}
 	name, args := words[first], words[second:]
-	if name == "allow" {
-		rule, err := allowance(at, words)
+	if name == "allow" || name == "skip" {
+		read := allowance
+		if name == "skip" {
+			read = skipping
+		}
+		rule, err := read(at, words)
 		if err != nil {
 			return err
 		}
@@ -1097,12 +1581,21 @@ func (cfg Config) Missing() []Need {
 	return out
 }
 
-// Env is the declared settings as NAME=value. only what the repo declared.
+// Env is the declared settings as NAME=value: what the repository needs
+// and what it wants, each that is set, once. only what the repo declared.
 func (cfg Config) Env() []string {
-	var out []string
+	var names []string
 	for _, need := range cfg.needs {
-		if value, ok := cfg.set[need.name]; ok {
-			out = append(out, need.name+"="+value)
+		names = append(names, need.name)
+	}
+	for _, want := range cfg.wants {
+		names = append(names, want.name)
+	}
+	var out []string
+	for at, name := range names {
+		value, ok := cfg.set[name]
+		if ok && !slices.Contains(names[:at], name) {
+			out = append(out, name+"="+value)
 		}
 	}
 	return out

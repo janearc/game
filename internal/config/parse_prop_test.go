@@ -205,7 +205,7 @@ func (prop readBackProperty) blocksReadBack(
 			want = map[string]string{}
 		}
 		maps.Copy(want, block.set)
-		roads, dists := cfg.Remotes(false), cfg.Remotes(true)
+		roads, dists := joined(cfg.Remotes(false)), joined(cfg.Remotes(true))
 		if roads[block.name] != block.road || dists[block.name] != block.dist ||
 			!maps.Equal(cfg.Set(), want) {
 			t.Fatalf("block %q read back as road %q, dist %q, values %v; "+

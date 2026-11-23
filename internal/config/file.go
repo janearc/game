@@ -36,34 +36,42 @@ func (said *spoken) SetLine(from pzm.Line) error {
 // .game alike. What a key means, and which of the two files may say it, is
 // settled when it is read into the config.
 type file struct {
-	Author  spoken    `config:"author,1+" help:"who the bounce refuses in the third person"`
-	License spoken    `config:"license,1+" help:"the one license every release carries"`
-	Words   spoken    `config:"words,1+" help:"the sweep's word list, in the builder's config"`
-	Name    spoken    `config:"name,1" help:"which project this repository is"`
-	Road    []spoken  `config:"road,1+" help:"a project's dirty remote; it belongs in a project block"`
-	Dist    []spoken  `config:"dist,1+" help:"a project's clean remote; it belongs in a project block"`
-	Public  []spoken  `config:"public,1+" help:"retired, now dist"`
-	Exclude []spoken  `config:"exclude,1+" help:"a path prefix the sweep leaves alone"`
-	Omit    []spoken  `config:"omit,1+" help:"a file or directory left out of every release"`
-	Stack   []spoken  `config:"stack,2-3" help:"a member: its name, its ref, and theirs if it is someone else's"`
-	Patches []spoken  `config:"patches,1" help:"a directory where the stack keeps members' patches"`
-	Needs   []spoken  `config:"needs,2+" help:"a setting the repository needs, and why"`
-	Set     []spoken  `config:"set,2+" help:"a value the builder gives, a name and its value"`
-	Target  []spoken  `config:"target,1-2,tail" help:"a build: its name, its directory if it has one, and its command"`
-	Run     []spoken  `config:"run,1-2,tail" help:"a thing to run: its name, its directory if it has one, and its command"`
-	Sweep   []spoken  `config:"sweep,3+" help:"the kinds of sweep hit one file carries: allow FILE KIND"`
-	Lint    []spoken  `config:"lint,1+" help:"a lint rule and its arguments, or an allowance"`
-	Rapid   spoken    `config:"rapid,2" help:"how many checks a property test runs: checks N"`
-	Cover   []spoken  `config:"cover,1+" help:"the coverage floor, or a file left out of it"`
-	Project []project `config:"project,1" help:"a project's block in the builder's config"`
+	Author     spoken    `config:"author,1+" help:"your name: sweep and release refuse it in what ships, stick claims with it, hooks get it as $author"`
+	License    spoken    `config:"license,1+" help:"the one license every release carries"`
+	Words      spoken    `config:"words,1+" help:"the sweep's word list, in the builder's config"`
+	Name       spoken    `config:"name,1" help:"which project this repository is"`
+	Game       spoken    `config:"game,1" help:"the least game this file needs: MAJOR.MINOR.PATCH"`
+	Road       []spoken  `config:"road,1+" help:"a project's dirty remote; it belongs in a project block"`
+	Dist       []spoken  `config:"dist,1+" help:"a project's clean remote; it belongs in a project block"`
+	Public     []spoken  `config:"public,1+" help:"retired, now dist"`
+	Exclude    []spoken  `config:"exclude,1+" help:"a path prefix the sweep leaves alone"`
+	Omit       []spoken  `config:"omit,1+" help:"a file or directory left out of every release"`
+	Stack      []spoken  `config:"stack,2-3" help:"a member: its name, its ref, and theirs if it is someone else's"`
+	Include    []spoken  `config:"include,2" help:"a stack this one includes: its name and its ref; its members are built as this stack's"`
+	Patches    []spoken  `config:"patches,1" help:"a directory where the stack keeps members' patches"`
+	Needs      []spoken  `config:"needs,2+" help:"a setting the repository needs, and why"`
+	Wants      []spoken  `config:"wants,2+" help:"a setting the repository takes when it is set, and why"`
+	Set        []spoken  `config:"set,2+" help:"a value the builder gives, a name and its value"`
+	Target     []spoken  `config:"target,1-2,tail" help:"a build: its name, its directory if it has one, and its command"`
+	Run        []spoken  `config:"run,1-2,tail" help:"a thing to run: its name, its directory if it has one, and its command"`
+	Sweep      []spoken  `config:"sweep,3+" help:"the kinds of sweep hit one file carries: allow FILE KIND"`
+	Lint       []spoken  `config:"lint,1+" help:"a lint rule and its arguments, or an allowance"`
+	Rapid      spoken    `config:"rapid,2" help:"how many checks a property test runs: checks N"`
+	Cover      []spoken  `config:"cover,1+" help:"the coverage floor, or a file left out of it"`
+	GPU        []spoken  `config:"gpu,1" help:"a package pattern whose tests drive the GPU, as ./gpu/..."`
+	Var        []spoken  `config:"var,2+" help:"a variable: its name and its value, used by later lines as $NAME"`
+	Hook       []spoken  `config:"hook,1,tail" help:"a command run after a verb has succeeded: the verb, then its command"`
+	Gomaxprocs spoken    `config:"gomaxprocs,1" help:"the most processors what game starts may use, in the builder's config"`
+	Timeout    spoken    `config:"timeout,1" help:"how long the project's tests may take, a go duration: go test is given it as -timeout"`
+	Project    []project `config:"project,1-2" help:"a project's block in the builder's config"`
 }
 
 // project is one block of the builder's config: the project's name on its
 // opening line, then what is indented under it.
 type project struct {
 	Name spoken   `opening:"the project's name"`
-	Road spoken   `config:"road,1+" help:"the dirty remote, which takes every commit"`
-	Dist spoken   `config:"dist,1+" help:"the clean remote, which only a release push sends to"`
+	Road []spoken `config:"road,1+" help:"a dirty remote, which takes every commit; there may be several"`
+	Dist []spoken `config:"dist,1+" help:"a clean remote, which only a release push sends to; there may be several"`
 	Set  []spoken `config:"set,2+" help:"a value this project is given, a name and its value"`
 }
 

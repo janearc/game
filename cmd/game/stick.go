@@ -20,10 +20,12 @@ func stick(here repo.Repo, cfg config.Config, out io.Writer) error {
 				"~/.config/game/config",
 		)
 	}
-	at, err := roadFor(here, cfg)
+	con := consoleOf(out)
+	via, err := wayFor(here, cfg, con)
 	if err != nil {
 		return err
 	}
+	at := via.road
 	// the road's tip first, when the road has this branch. a claim
 	// committed behind it cannot be pushed.
 	if err := catchUp(here, at, out); err != nil {
@@ -35,7 +37,7 @@ func stick(here repo.Repo, cfg config.Config, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "stick: stuck on %s by %s\n", made.Branch(),
 		made.Holder())
-	if err := pushRoad(here, cfg, out); err != nil {
+	if err := pushTo(here, via, out); err != nil {
 		return fmt.Errorf(
 			"stuck here, but the claim did not reach the "+
 				"road: %v; game push sends it",
@@ -69,7 +71,8 @@ func catchUp(here repo.Repo, road string, out io.Writer) error {
 // branch to the road's tip, and every build does the same while the
 // claim holds. it says where it is stuck on out.
 func follow(here repo.Repo, cfg config.Config, out io.Writer) error {
-	at, err := roadFor(here, cfg)
+	con := consoleOf(out)
+	at, err := roadFor(here, cfg, con)
 	if err != nil {
 		return err
 	}
@@ -99,10 +102,12 @@ func onBranch(here repo.Repo) (string, error) {
 func unstick(here repo.Repo, cfg config.Config, out io.Writer) error {
 	// check the road first. releasing the claim is a commit, and if it
 	// can't be pushed, the other person still sees the claim.
-	at, err := roadFor(here, cfg)
+	con := consoleOf(out)
+	via, err := wayFor(here, cfg, con)
 	if err != nil {
 		return err
 	}
+	at := via.road
 	// and take the other person's changes first, for the same reason.
 	branch, err := onBranch(here)
 	if err != nil {
@@ -122,7 +127,7 @@ func unstick(here repo.Repo, cfg config.Config, out io.Writer) error {
 		"unstick: no longer sticky %s; cleared for publish\n",
 		repo.Short(tip),
 	)
-	if err := pushRoad(here, cfg, out); err != nil {
+	if err := pushTo(here, via, out); err != nil {
 		return fmt.Errorf(
 			"unstuck here, but the road still carries the claim: "+
 				"%v; game push sends the release",

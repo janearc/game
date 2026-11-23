@@ -36,7 +36,7 @@ lint words foo bar
 	if err != nil {
 		t.Fatal(err)
 	}
-	roads, dists := cfg.Remotes(false), cfg.Remotes(true)
+	roads, dists := joined(cfg.Remotes(false)), joined(cfg.Remotes(true))
 	second := count.Next(count.First)
 	if cfg.Author() != "Ada" || cfg.Words() != "/h/w.txt" ||
 		roads["x"] != "../x-private.git" ||
@@ -121,8 +121,7 @@ func TestLoadOrder(t *testing.T) {
 	}
 	mine, heldBy := cfg.Mine()
 	if cfg.Author() != "Ada" || cfg.Named() != "a" || !heldBy ||
-		mine.Dist() != filepath.Join(home, "..", "a.git") &&
-			mine.Dist() != "../a.git" ||
+		!slices.Contains(mine.Dists(), "../a.git") ||
 		cfg.Words() != filepath.Join(home, "mine") ||
 		len(cfg.Exclude()) != count.Next(count.One) {
 		t.Fatalf("merged: %+v", cfg)
@@ -181,6 +180,44 @@ func TestLoadOrderTheRepositoryWins(t *testing.T) {
 	if _, err := config.Load(home, home, tree); err == nil ||
 		!strings.Contains(err.Error(), "colour: this is not a key") {
 		t.Fatalf("an unknown key in .game loaded: %v", err)
+	}
+}
+
+// lintNames is the names of the lint lines a .game and the dotfile from
+// dottedHome come to, in order.
+func lintNames(t *testing.T, game string) string {
+	t.Helper()
+	home, tree := dottedHome(t, game)
+	cfg, err := config.Load(home, home, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, rule := range cfg.Lint() {
+		names = append(names, rule.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+// Regression, 2026-11-07: an allowance is no rule. A .game whose only
+// lint line was "lint allow README.md words paragraph rows" replaced
+// every rule in the dotfile with that allowance alone, and game lint
+// said it had no config. Since 45cf7a7 on 09-15, when allowances joined
+// the rules' list and the test for "the repository has lint" did not
+// learn to pass them over.
+func TestAnAllowanceAloneKeepsTheDotfilesRules(t *testing.T) {
+	allowOne := "lint allow README.md width\n"
+	allowTwo := allowOne + "lint allow A.md comments\n"
+	ruleAndAllow := "lint print\nlint allow README.md print\n"
+	for game, want := range map[string]string{
+		"name a\n" + allowOne:     "width comments allow",
+		"name a\n" + allowTwo:     "width comments allow allow",
+		"name a\n" + ruleAndAllow: "print allow",
+		"name a\n":                "width comments",
+	} {
+		if got := lintNames(t, game); got != want {
+			t.Errorf("%q: %q, want %q", game, got, want)
+		}
 	}
 }
 
@@ -394,6 +431,17 @@ func TestStrictest(t *testing.T) {
 	}
 }
 
+// TestStrictestTabIsTheWidest: a wider tab leaves a line less room, so
+// of members' tabs the widest is the strictest.
+func TestStrictestTabIsTheWidest(t *testing.T) {
+	got := config.Strictest([]config.Rule{config.Ruled("tab", "2")},
+		[]config.Rule{config.Ruled("tab", "4")},
+		[]config.Rule{config.Ruled("tab", "3")})
+	if len(got) != count.One || got[count.First].Args()[count.First] != "4" {
+		t.Errorf("tabs 2, 4 and 3: %v, want 4", got)
+	}
+}
+
 // TestLoadReadsOneHomeAndExpandsAnother: an agent's config lives in its
 // own directory and names shared roads with a ~, which still means the
 // machine's user. without this an agent reading a shared road is sent to
@@ -416,7 +464,7 @@ func TestLoadReadsOneHomeAndExpandsAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := filepath.Join(home, "roads", "thing.git")
-	if got := cfg.Remotes(false)["thing"]; got != want {
+	if got := joined(cfg.Remotes(false))["thing"]; got != want {
 		t.Errorf("road %q, want %q", got, want)
 	}
 }

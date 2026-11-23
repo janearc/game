@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/janearc/game/internal/config"
 )
 
 // notGenerated is the skip of a tree with no generated file.
@@ -164,13 +166,28 @@ type profileWriter struct {
 // run is the runner.
 func (writer profileWriter) run(dir, name string, args ...string) (string, error) {
 	*writer.calls = append(*writer.calls, name+" "+strings.Join(args, " "))
-	if name == "go" && slices.Contains(args, "-coverprofile="+goProfile) {
-		path := filepath.Join(dir, goProfile)
+	for _, arg := range args {
+		file, found := strings.CutPrefix(arg, "-coverprofile=")
+		if !found || name != "go" {
+			continue
+		}
+		path := filepath.Join(dir, file)
 		if err := os.WriteFile(path, []byte(writer.profile), 0o600); err != nil {
 			return "", err
 		}
 	}
 	return "", nil
+}
+
+// gatedBy is the gate on the files of a profile, in dir.
+func gatedBy(t *testing.T, dir string, cfg config.Config, profile string,
+	out *bytes.Buffer) error {
+	t.Helper()
+	files, err := goCovered(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return coverGate(dir, cfg, files, out)
 }
 
 // a gate tree: a package a with a file half run, a generated file in it
@@ -199,10 +216,9 @@ const gateProfile = "mode: set\n" +
 func TestCoverGateFailsAPackageUnderTheFloor(t *testing.T) {
 	t.Parallel()
 	dir := gateTree(t)
-	var calls []string
 	var out bytes.Buffer
 	cfg := gamed(t, "cover 60")
-	err := coverGate(dir, cfg, profileWriter{gateProfile, &calls}.run, &out)
+	err := gatedBy(t, dir, cfg, gateProfile, &out)
 	if !errors.Is(err, errUnderFloor) {
 		t.Fatalf("under the floor: %v", err)
 	}
@@ -220,30 +236,28 @@ func TestCoverGateFailsAPackageUnderTheFloor(t *testing.T) {
 	hair := "mode: set\nexample.com/m/a/x.go:3.1,4.2 9999 1\n" +
 		"example.com/m/a/x.go:6.1,7.2 1 0\n"
 	out.Reset()
-	if err := coverGate(dir, gamed(t, "cover 100"),
-		profileWriter{hair, &calls}.run, &out); err == nil ||
+	if err := gatedBy(t, dir, gamed(t, "cover 100"), hair,
+		&out); err == nil ||
 		!strings.Contains(out.String(), "a: 99.9% is under the floor of 100%") {
 		t.Errorf("a hair under: %v\n%s", err, out.String())
 	}
 	cfg = gamed(t, "cover 50")
 	out.Reset()
-	if err := coverGate(dir, cfg, profileWriter{gateProfile, &calls}.run,
-		&out); err != nil {
+	if err := gatedBy(t, dir, cfg, gateProfile, &out); err != nil {
 		t.Errorf("at the floor: %v", err)
 	}
 }
 
 // anti-test: with no cover line anywhere, there is no gate: nothing is
-// run and nothing is said.
-func TestCoverGateWithNoFloorRunsNothing(t *testing.T) {
+// held and nothing is said.
+func TestCoverGateWithNoFloorHoldsNothing(t *testing.T) {
 	t.Parallel()
 	dir := gateTree(t)
-	var calls []string
 	var out bytes.Buffer
 	cfg := dotted(t, "author x")
-	if err := coverGate(dir, cfg, profileWriter{gateProfile, &calls}.run,
-		&out); err != nil || len(calls) != 0 || out.Len() != 0 {
-		t.Errorf("no floor: %v, ran %v, said %q", err, calls, out.String())
+	if err := gatedBy(t, dir, cfg, gateProfile, &out); err != nil ||
+		out.Len() != 0 {
+		t.Errorf("no floor: %v, said %q", err, out.String())
 	}
 }
 
@@ -252,11 +266,10 @@ func TestCoverGateWithNoFloorRunsNothing(t *testing.T) {
 func TestCoverGateSaysEveryAllowedFile(t *testing.T) {
 	t.Parallel()
 	dir := gateTree(t)
-	var calls []string
 	cfg := gamed(t, "cover 100", "cover allow a/x.go the second block is a panic",
 		"cover allow nowhere.go a mistake")
 	var out bytes.Buffer
-	err := coverGate(dir, cfg, profileWriter{gateProfile, &calls}.run, &out)
+	err := gatedBy(t, dir, cfg, gateProfile, &out)
 	if err != nil {
 		t.Errorf("a/x.go allowed: %v", err)
 	}
@@ -268,39 +281,21 @@ func TestCoverGateSaysEveryAllowedFile(t *testing.T) {
 		}
 	}
 	out.Reset()
-	calls = nil
 	cfg = gamed(t, "cover allow a/x.go because")
-	if err := coverGate(dir, cfg, profileWriter{gateProfile, &calls}.run,
-		&out); err != nil || len(calls) != 0 ||
+	if err := gatedBy(t, dir, cfg, gateProfile, &out); err != nil ||
 		!strings.Contains(out.String(), "cover allow a/x.go: because") {
-		t.Errorf("an allow and no floor: %v, ran %v, said %q", err, calls,
-			out.String())
+		t.Errorf("an allow and no floor: %v, said %q", err, out.String())
 	}
 }
 
-// the gate's errors: tests that fail, and a profile it cannot read.
-func TestCoverGateRefusesWhatItCannotMeasure(t *testing.T) {
+// a module with no module line: files are named as the profile has them.
+func TestCoverGateNamesFilesAsTheProfileHasThem(t *testing.T) {
 	t.Parallel()
-	dir := gateTree(t)
-	var calls []string
 	cfg := gamed(t, "cover 10")
-	err := coverGate(dir, cfg, profileWriter{"mode: set\nbroken\n", &calls}.run,
-		&bytes.Buffer{})
-	if !errors.Is(err, errProfile) {
-		t.Errorf("a broken profile: %v", err)
-	}
-	failing := func(string, string, ...string) (string, error) {
-		return "", os.ErrPermission
-	}
-	if err := coverGate(dir, cfg, failing, &bytes.Buffer{}); !errors.Is(err,
-		os.ErrPermission) {
-		t.Errorf("tests that fail: %v", err)
-	}
-	// a module with no module line: files are named as the profile has them
 	bare := tree(t, map[string]string{"go.mod": "go 1.27\n"})
 	profile := "mode: set\nplain/f.go:1.1,2.2 2 0\n"
 	var out bytes.Buffer
-	err = coverGate(bare, cfg, profileWriter{profile, &calls}.run, &out)
+	err := gatedBy(t, bare, cfg, profile, &out)
 	if !errors.Is(err, errUnderFloor) || !strings.Contains(out.String(),
 		"plain: 0.0%") {
 		t.Errorf("a module with no name: %v\n%s", err, out.String())

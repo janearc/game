@@ -37,6 +37,24 @@ func TestEachLineIsRefusedInItsOwnWords(t *testing.T) {
 		{"a stack with a third word that is not theirs",
 			"stack a main mine\n", false,
 			"stack wants \"stack NAME REF\""},
+		{"an include in the dotfile", "include a main\n", true,
+			"an include is a repository's"},
+		{"an include with no ref", "include a\n", false,
+			"include: this key takes 2 words, and this line has 1"},
+		{"an include marked theirs", "include a main theirs\n", false,
+			"include: this key takes 2 words, and this line has 3"},
+		{"an include that climbs out", "include ../a main\n", false,
+			"plain directory"},
+		{"a member named twice", "stack a main\nstack a v1\n", false,
+			"a is in the stack already"},
+		{"a member and an include alike",
+			"stack a main\ninclude a main\n", false,
+			"a is in the stack already"},
+		{"an include and a member alike",
+			"include a main\nstack a main\n", false,
+			"a is in the stack already"},
+		{"an include named twice", "include a main\ninclude a v1\n",
+			false, "a is in the stack already"},
 		{"a target with no command", "target build . ::\n", false,
 			"target: this key takes a tail after \"::\""},
 		{"a target with no command or directory", "target build\n", false,
@@ -136,8 +154,8 @@ func TestABlockOpenedAgainKeepsWhatItHad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if road, dist := cfg.Remotes(false)["x"], cfg.Remotes(true)["x"]; road != "x" ||
-		dist != "d.git" {
+	if road, dist := joined(cfg.Remotes(false))["x"],
+		joined(cfg.Remotes(true))["x"]; road != "x" || dist != "d.git" {
 		t.Errorf("x: road %q, dist %q", road, dist)
 	}
 	if err := cfg.NoBlock(); !strings.Contains(err.Error(),
@@ -270,11 +288,11 @@ func TestRemotesLeaveOutWhatIsNotThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if roads := cfg.Remotes(false); len(roads) != count.One ||
+	if roads := joined(cfg.Remotes(false)); len(roads) != count.One ||
 		roads["a"] != "a-road" {
 		t.Errorf("roads: %v", roads)
 	}
-	if dists := cfg.Remotes(true); len(dists) != count.One ||
+	if dists := joined(cfg.Remotes(true)); len(dists) != count.One ||
 		dists["b"] != "b-dist" {
 		t.Errorf("dists: %v", dists)
 	}
@@ -359,15 +377,15 @@ func TestAKeyIsLowercase(t *testing.T) {
 // into its block, tabs, spaces or both, as game has always read them.
 func TestABlockMayMixTabsAndSpaces(t *testing.T) {
 	cfg, err := parsed("project a\n  road a.git\n   dist d.git\n", true)
-	if err != nil || cfg.Remotes(true)["a"] != "d.git" {
+	if err != nil || joined(cfg.Remotes(true))["a"] != "d.git" {
 		t.Errorf("spaces of different widths: %v, %v", cfg.Remotes(true), err)
 	}
 	cfg, err = parsed("project a\n\troad a.git\n  dist d.git\n", true)
-	if err != nil || cfg.Remotes(true)["a"] != "d.git" {
+	if err != nil || joined(cfg.Remotes(true))["a"] != "d.git" {
 		t.Errorf("tabs then spaces: %v, %v", cfg.Remotes(true), err)
 	}
 	cfg, err = parsed("project a\n  road a.git\n\tdist d.git\n", true)
-	if err != nil || cfg.Remotes(true)["a"] != "d.git" {
+	if err != nil || joined(cfg.Remotes(true))["a"] != "d.git" {
 		t.Errorf("spaces then tabs: %v, %v", cfg.Remotes(true), err)
 	}
 }
@@ -445,6 +463,59 @@ func TestTheirsAreTheMembersMarkedSo(t *testing.T) {
 	}
 }
 
+// TestAnIncludeIsKeptApartFromTheMembers: the includes are a list of
+// their own, in order, and the stack's members are only the members; an
+// include is not theirs, and a stack with none has none.
+func TestAnIncludeIsKeptApartFromTheMembers(t *testing.T) {
+	cfg, err := parsed("stack libninja main\ninclude tools v1\n"+
+		"stack slayer main theirs\ninclude deeper main\n", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members, includes []string
+	for _, member := range cfg.Stack() {
+		members = append(members, member.Name()+" "+member.Ref())
+	}
+	for _, include := range cfg.Includes() {
+		includes = append(includes, include.Name()+" "+include.Ref())
+	}
+	if !slices.Equal(members, []string{"libninja main", "slayer main"}) ||
+		!slices.Equal(includes, []string{"tools v1", "deeper main"}) {
+		t.Errorf("members %v, includes %v", members, includes)
+	}
+	if cfg.IsTheirs("tools") || !cfg.IsTheirs("slayer") ||
+		!slices.Equal(cfg.Theirs(), []string{"slayer"}) {
+		t.Errorf("theirs %v", cfg.Theirs())
+	}
+	none, err := parsed("stack a main\n", false)
+	if err != nil || len(none.Includes()) != count.Nothing {
+		t.Errorf("no include lines: %v, %v", none.Includes(), err)
+	}
+}
+
+// TestStackedIsTheStackWithTheIncludesLaid: the config given back has
+// the members and theirs it was handed and no includes, and the config it
+// was made from still has its own.
+func TestStackedIsTheStackWithTheIncludesLaid(t *testing.T) {
+	cfg, err := parsed("stack a main\ninclude tools v1\n", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laid := cfg.Stacked([]config.Member{config.NewMember("a", "main"),
+		config.NewMember("b", "v2")}, []string{"b"})
+	if len(laid.Stack()) != count.Next(count.One) ||
+		laid.Stack()[count.One].Name() != "b" ||
+		laid.Stack()[count.One].Ref() != "v2" || !laid.IsTheirs("b") ||
+		len(laid.Includes()) != count.Nothing {
+		t.Errorf("laid: %v, theirs %v, includes %v", laid.Stack(),
+			laid.Theirs(), laid.Includes())
+	}
+	if len(cfg.Stack()) != count.One || len(cfg.Includes()) != count.One ||
+		cfg.IsTheirs("b") {
+		t.Errorf("the original changed: %v %v", cfg.Stack(), cfg.Includes())
+	}
+}
+
 // TestAProjectKeepsItsRoadAndDist: the block the tree is named for has
 // its road and its dist, and a tree with no block has no project.
 func TestAProjectKeepsItsRoadAndDist(t *testing.T) {
@@ -463,7 +534,8 @@ func TestAProjectKeepsItsRoadAndDist(t *testing.T) {
 		t.Fatal(err)
 	}
 	mine, held := cfg.Mine()
-	if !held || mine.Road() != "/r.git" || mine.Dist() != "/d.git" {
+	if !held || !slices.Equal(mine.Roads(), []string{"/r.git"}) ||
+		!slices.Equal(mine.Dists(), []string{"/d.git"}) {
 		t.Errorf("the block: %+v, held %v", mine, held)
 	}
 	other := t.TempDir()

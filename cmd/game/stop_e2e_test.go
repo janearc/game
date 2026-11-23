@@ -116,11 +116,17 @@ func startRun(t *testing.T, home, tmpdir string) stoppable {
 	run := stoppable{t: t, out: &bytes.Buffer{},
 		note:   filepath.Join(t.TempDir(), "note"),
 		report: filepath.Join(t.TempDir(), "report")}
+	// the tests are given none of this process's variables, so the note
+	// is named in a file beside the source
+	named := filepath.Join(module, "note.path")
+	if err := os.WriteFile(named, []byte(run.note), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	run.cmd = exec.Command(self, "mutants", "--workers", "1", "--timeout",
 		"60s", "--report", run.report)
 	run.cmd.Dir = module
 	run.cmd.Env = append(os.Environ(), asMain+"=1", "GAME_HOME="+t.TempDir(),
-		"HOME="+home, "TMPDIR="+tmpdir, "STOPTINY_NOTE="+run.note)
+		"HOME="+home, "TMPDIR="+tmpdir)
 	run.cmd.Stdout, run.cmd.Stderr = run.out, run.out
 	run.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := run.cmd.Start(); err != nil {

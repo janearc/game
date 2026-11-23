@@ -42,6 +42,7 @@ func TestBuildBinariesBuildsEachCommandStamped(t *testing.T) {
 			made += "-dirty"
 		}
 		stamp := "-X main.build=" + made + " -X main.built=" + when +
+			" -X main.stampedVersion=" +
 			" -X 'main.who=jm/4b732342 on loft'" +
 			" -X 'main.stampedWho=jm/4b732342 on loft'" +
 			" -X main.sids= -X main.sessions= -X main.stampedSids="
@@ -75,23 +76,87 @@ func TestBuildBinariesBuildsEachCommandStamped(t *testing.T) {
 	}
 }
 
-func TestBuildBinariesBakesNeverWordsForGame(t *testing.T) {
-	t.Parallel()
-	work := commands(t)
-	cfg := loadedAs(t, "game", nil, nil)
-	stand := &asked{}
-	if err := buildBinaries(work, cfg, "", stand.run,
-		&bytes.Buffer{}, false); err != nil {
+// gameTree is a tree with one command and the place the hashes go, and
+// the config of whose never-words list holds one made-up word. the list
+// is in a temporary home, never the user's.
+func gameTree(t *testing.T, name string) (repo.Repo, config.Config) {
+	t.Helper()
+	work := freshTree(t, "x", map[string]string{
+		"cmd/a/main.go":                  "package main\n",
+		"internal/sweep/never/README.md": "where the hashes go\n",
+	})
+	cfg := loadedAs(t, name, nil, nil)
+	if err := os.WriteFile(cfg.Words(), []byte("zorblax\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first := "x: go run ./cmd/never"
-	if len(stand.said) == count.Nothing || stand.said[count.First] != first {
-		t.Fatalf("build did not bake first: %q", stand.said)
+	return work, cfg
+}
+
+// building game bakes the never-words in, in this process, before it
+// compiles anything: the hashes are written, it says so, and no go run
+// is asked for.
+func TestBuildBinariesBakesNeverWordsForGame(t *testing.T) {
+	t.Parallel()
+	work, cfg := gameTree(t, "game")
+	stand := &asked{}
+	var out bytes.Buffer
+	if err := buildBinaries(work, cfg, "", stand.run, &out,
+		false); err != nil {
+		t.Fatal(err)
 	}
-	stand = &asked{fail: "go run"}
-	if err := buildBinaries(work, cfg, "", stand.run,
-		&bytes.Buffer{}, false); err == nil || len(stand.said) != count.One {
-		t.Fatalf("bake failure: %v, asked %q", err, stand.said)
+	body, err := os.ReadFile(work.Path("internal", "sweep", "never",
+		"hashes"))
+	if err != nil || strings.Contains(string(body), "zorblax") ||
+		!strings.HasPrefix(string(body), "salt ") {
+		t.Errorf("the hashes: %q, %v", body, err)
+	}
+	if !strings.HasPrefix(out.String(),
+		"never: 1 never-words baked in, as hashes\n") {
+		t.Errorf("it said %q", out.String())
+	}
+	for _, line := range stand.said {
+		if strings.Contains(line, "go run") {
+			t.Errorf("a go run was asked for: %q", line)
+		}
+	}
+}
+
+// only game bakes: any other project's build leaves the hashes alone,
+// and says nothing of never.
+func TestBuildBinariesBakesNothingForOthers(t *testing.T) {
+	t.Parallel()
+	work, cfg := gameTree(t, "x")
+	var out bytes.Buffer
+	if err := buildBinaries(work, cfg, "", (&asked{}).run, &out,
+		false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(work.Path("internal", "sweep", "never",
+		"hashes")); err == nil {
+		t.Error("a project that is not game was baked")
+	}
+	if strings.Contains(out.String(), "never") {
+		t.Errorf("it said %q", out.String())
+	}
+}
+
+// a bake that cannot be done stops the build before anything is built,
+// and the error is never's.
+func TestBuildBinariesStopsWhenTheBakeCannot(t *testing.T) {
+	t.Parallel()
+	work, cfg := gameTree(t, "game")
+	if err := os.RemoveAll(work.Path("internal")); err != nil {
+		t.Fatal(err)
+	}
+	stand := &asked{}
+	err := buildBinaries(work, cfg, "", stand.run, &bytes.Buffer{}, false)
+	if err == nil || !strings.HasPrefix(err.Error(), "never: ") {
+		t.Errorf("the bake could not be done, and the build said %v", err)
+	}
+	for _, line := range stand.said {
+		if strings.Contains(line, "go build") {
+			t.Errorf("a build went on past the bake: %q", line)
+		}
 	}
 }
 
@@ -266,5 +331,20 @@ func TestSelfVerifyIsThisProgramVerifying(t *testing.T) {
 	if got := child("member").Args; !reflect.DeepEqual(got,
 		[]string{self, "verify"}) {
 		t.Errorf("the child is %q", got)
+	}
+}
+
+// A blocked output directory must stop before the build runner is started.
+func TestBuildBinariesStopsWhenBinCannotBeMade(t *testing.T) {
+	t.Parallel()
+	work := commands(t)
+	write(t, work.Path("bin"), "a file")
+	stand := &asked{}
+	err := buildBinaries(work, blankConfig(), "", stand.run, &bytes.Buffer{}, false)
+	if err == nil || !strings.Contains(err.Error(), "make bin") {
+		t.Fatalf("build with bin as a file: %v", err)
+	}
+	if len(stand.said) != 0 {
+		t.Fatalf("build ran after bin failed: %v", stand.said)
 	}
 }

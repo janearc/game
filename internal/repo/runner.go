@@ -29,6 +29,9 @@ func (system) Run(dir, stdin string, env, args []string) (string, error) {
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
 		said := strings.TrimSpace(stderr.String())
+		if said == "" {
+			said = err.Error()
+		}
 		return out.String(), fmt.Errorf("git %s: %s",
 			strings.Join(args, " "), said)
 	}
