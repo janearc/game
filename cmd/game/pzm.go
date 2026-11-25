@@ -166,7 +166,7 @@ func pzmBasicVerbs(facts pzmFactSet) []pzmVerb {
 				switchFlag("here",
 					"build members already in this clone"),
 			}},
-		{name: "install", help: "installs this game binary",
+		{name: "install", help: "installs this module's built commands",
 			do: installVerb, facts: pv.NewFacts(
 				pv.WritesTo("the installation directory"), pv.Changes,
 				pv.ThisMachine, pv.NoOne, pv.Light),

@@ -13,9 +13,12 @@ import (
 	"github.com/janearc/puzzlemouth/pzm"
 )
 
-// installVerb copies the running game to the chosen directory. --dir takes
-// precedence over GAME_INSTALL_DIR, which takes precedence over ~/.local/bin.
-func installVerb(_ repo.Repo, _ config.Config, call pzm.Call) error {
+// installVerb installs what this directory makes: in another Go module,
+// each command game build left in bin/; in game's own, or outside any
+// module, the running game.
+//
+// --dir takes precedence over GAME_INSTALL_DIR, then ~/.local/bin.
+func installVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
 	if len(call.Args()) != 0 {
 		return fmt.Errorf("install takes no arguments")
 	}
@@ -27,11 +30,55 @@ func installVerb(_ repo.Repo, _ config.Config, call pzm.Call) error {
 		}
 		dir = filepath.Join(home, ".local", "bin")
 	}
+	if isOtherModule(here) {
+		return installCommands(here, dir, call.Out())
+	}
 	source, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("install: find game: %w", err)
 	}
 	return installGame(source, dir, call.Out())
+}
+
+// isOtherModule reports a Go module that is not game's own. Until it did,
+// game install run in barkeep's checkout reinstalled game.
+func isOtherModule(here repo.Repo) bool {
+	if _, err := os.Stat(here.Path("go.mod")); err != nil {
+		return false
+	}
+	return !isGameModule(here)
+}
+
+// installCommands installs bin/<name> for every cmd/<name>, as game build
+// names them. It builds nothing: if any command is not built, it says
+// which and installs none.
+func installCommands(here repo.Repo, dir string, out io.Writer) error {
+	entries, err := os.ReadDir(here.Path("cmd"))
+	if err != nil {
+		return fmt.Errorf("install: no commands under cmd: %w", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if _, err := os.Stat(here.Path("bin", name)); err != nil {
+			return fmt.Errorf("install: bin/%s is not built; "+
+				"run game build first", name)
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return errors.New("install: this module has no commands under cmd")
+	}
+	for _, name := range names {
+		built := here.Path("bin", name)
+		if err := installProgram(built, dir, name, out); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // installDir resolves the explicit directory and the machine's default.
@@ -154,7 +201,7 @@ func installPair(binary, signature, destination string) error {
 	}
 	if err := os.Rename(binary, destination); err != nil {
 		return restoreSignature(oldSig, backup, signature != "",
-			fmt.Errorf("replace game: %w", err))
+			fmt.Errorf("replace %s: %w", filepath.Base(destination), err))
 	}
 	if backup != "" {
 		if err := os.Remove(backup); err != nil {
@@ -164,14 +211,20 @@ func installPair(binary, signature, destination string) error {
 	return nil
 }
 
-// installGame stages both files. Copying a signature does not vouch for it.
+// installGame installs the running game's binary and signature as game.
 func installGame(source, dir string, out io.Writer) error {
+	return installProgram(source, dir, "game", out)
+}
+
+// installProgram stages both files and installs them under name. Copying a
+// signature does not vouch for it.
+func installProgram(source, dir, name string, out io.Writer) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("install: make directory: %w", err)
 	}
 	binary, err := stageInstall(source, dir, 0o755, false)
 	if err != nil {
-		return fmt.Errorf("install: stage game: %w", err)
+		return fmt.Errorf("install: stage %s: %w", name, err)
 	}
 	defer os.Remove(binary)
 	signature, err := stageInstall(source+".sig", dir, 0o644, true)
@@ -181,7 +234,7 @@ func installGame(source, dir string, out io.Writer) error {
 	if signature != "" {
 		defer os.Remove(signature)
 	}
-	destination := filepath.Join(dir, "game")
+	destination := filepath.Join(dir, name)
 	if err := installPair(binary, signature, destination); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}

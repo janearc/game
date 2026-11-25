@@ -1,5 +1,14 @@
 # changelog
 
+## v0.5.1 24 nov
+
+### fixed
+
+- BUG: `game install` in another project installed game, not the project: run
+  in barkeep, it wrote over `~/.local/bin/game`. it now installs the project's
+  built commands, `bin/NAME` for each `cmd/NAME`, and names any not yet built.
+  in game's own tree, or outside a module, it installs game.
+
 ## v0.5.0 22 nov
 
 ### issues

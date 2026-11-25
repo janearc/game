@@ -1,4 +1,4 @@
-written by `game signature` and committed. taken at 1264df2.
+written by `game signature` and committed. taken at 2304653.
 
 # signature
 
@@ -6,7 +6,7 @@ written by `game signature` and committed. taken at 1264df2.
 
 | directory | go | test | ratio | other | files |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| . | 0 | 0 | - | 1439 | 8 |
+| . | 0 | 0 | - | 1448 | 8 |
 | .game5 | 0 | 0 | - | 19 | 1 |
 | .game5/lint | 0 | 0 | - | 18 | 2 |
 | .game5/stack | 0 | 0 | - | 8 | 1 |
@@ -17,7 +17,7 @@ written by `game signature` and committed. taken at 1264df2.
 | .game5/testing/mutants/internal/sample | 0 | 0 | - | 21 | 1 |
 | .game5/testing/mutants/internal/signature | 0 | 0 | - | 3 | 2 |
 | art | 0 | 0 | - | 17 | 1 |
-| cmd/game | 13716 | 27100 | 2.0 | 6 | 224 |
+| cmd/game | 13773 | 27200 | 2.0 | 6 | 225 |
 | cmd/game/testdata | 0 | 0 | - | 197 | 2 |
 | cmd/game/testdata/stoptiny | 17 | 52 | 3.1 | 3 | 3 |
 | contrib/vim/ftdetect | 0 | 0 | - | 2 | 1 |
@@ -26,7 +26,7 @@ written by `game signature` and committed. taken at 1264df2.
 | doc | 0 | 0 | - | 3325 | 21 |
 | doc/lanes | 0 | 0 | - | 94 | 1 |
 | example | 0 | 0 | - | 33 | 1 |
-| internal/config | 3068 | 5511 | 1.8 | 0 | 41 |
+| internal/config | 3071 | 5511 | 1.8 | 0 | 41 |
 | internal/config/testdata | 0 | 0 | - | 97 | 3 |
 | internal/config/testdata/real | 0 | 0 | - | 516 | 17 |
 | internal/contain | 393 | 1148 | 2.9 | 0 | 10 |
@@ -57,19 +57,19 @@ written by `game signature` and committed. taken at 1264df2.
 | internal/stack | 886 | 1919 | 2.2 | 0 | 13 |
 | internal/stack/testdata | 0 | 0 | - | 87 | 1 |
 | internal/sticky | 257 | 976 | 3.8 | 0 | 6 |
-| internal/sweep | 513 | 1335 | 2.6 | 0 | 13 |
+| internal/sweep | 512 | 1335 | 2.6 | 0 | 13 |
 | internal/sweep/never | 0 | 0 | - | 18 | 1 |
 | internal/sweep/testdata | 0 | 0 | - | 34 | 1 |
 | internal/toolchain | 90 | 141 | 1.6 | 0 | 4 |
-| total | 34792 | 70929 | 2.0 | 6460 | 628 |
+| total | 34851 | 71029 | 2.0 | 6469 | 629 |
 
 ## by language
 
 | language | files | lines |
 | --- | ---: | ---: |
-| go | 149 | 34792 |
-| go test | 396 | 70929 |
-| markdown | 26 | 4572 |
+| go | 149 | 34851 |
+| go test | 397 | 71029 |
+| markdown | 26 | 4581 |
 | yaml | 8 | 708 |
 | game | 18 | 217 |
 | other | 31 | 963 |
@@ -88,6 +88,6 @@ more             0
 
 ## totals
 
-lines     go 34792, go test 70929, everything 112181
-files     628
+lines     go 34851, go test 71029, everything 112349
+files     629
 packages  27
