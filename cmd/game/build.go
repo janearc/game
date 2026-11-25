@@ -26,6 +26,11 @@ func buildVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	if err != nil {
 		return err
 	}
+	if call.On("unattended") {
+		if err := os.Setenv(unattendedEnv, "1"); err != nil {
+			return fmt.Errorf("build: %w", err)
+		}
+	}
 	return buildWord(here, cfg, call.Args(), stack, call.Out(),
 		stdoutColour(), os.Executable)
 }

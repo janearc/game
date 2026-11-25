@@ -1,5 +1,39 @@
 # game for maintainers
 
+## you're busy. here's the flow
+
+```sh
+# add your road
+$ mkdir path/to/reponame-road.git
+$ git init path/to/reponame-road.git --bare
+$ git remote add reponame path/to/reponame-road.git
+
+# get a local copy
+$ git clone path/reponame-road.git reponame
+$ cd reponame
+
+# get a branch for your release candidate
+$ git checkout -b rc-v1.2.3
+# [ ... you commit, agents commit ... ]
+
+# pull in the branches & merge
+$ git fetch reponame
+$ git merge reponame/agentname/branchname
+
+# run tests
+$ game check --cover
+
+# lints and post-lint, pre-release checks
+$ game lint
+$ game sweep
+
+# now you're ready to release to your dist, presumably github
+$ game release v1.2.3
+$ game release push v1.2.3 --publish [ --sign ]
+```
+
+## longer docs for the curious
+
 getting-started takes a project from `game config` to its first release.
 this is what comes after: keeping a project on game, release after
 release. each part is something game does that you cannot see from the

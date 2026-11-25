@@ -165,6 +165,8 @@ func pzmBasicVerbs(facts pzmFactSet) []pzmVerb {
 				valueFlag("parallel", "members built at once"),
 				switchFlag("here",
 					"build members already in this clone"),
+				switchFlag("unattended",
+					"skip pre-build, on a machine that cannot meet it"),
 			}},
 		{name: "install", help: "installs this module's built commands",
 			do: installVerb, facts: pv.NewFacts(

@@ -104,13 +104,25 @@ func named(targets []config.Target, name string) (*config.Target, error) {
 // a project's research data checked against its sources
 const preBuild = "pre-build"
 
+// unattendedEnv marks a build no one is watching, on a machine that cannot
+// meet the pre-build, such as a hosted runner without the project's
+// sources. game build --unattended sets it, and the steps it runs inherit
+// it, so a game build inside a target skips the pre-build too.
+const unattendedEnv = "GAME_UNATTENDED"
+
 // beforeBuilding runs the repository's pre-build target, if it has one,
-// and a failure stops whatever was to follow.
+// and a failure stops whatever was to follow. unattended, it says that it
+// skipped the pre-build and runs nothing.
 func beforeBuilding(here repo.Repo, cfg config.Config,
 	out io.Writer,
 ) error {
 	if _, err := targetNamed(cfg, preBuild); err != nil {
 		return nil
+	}
+	if os.Getenv(unattendedEnv) != "" {
+		_, err := fmt.Fprintf(out, "%s skipped: %s is set\n",
+			preBuild, unattendedEnv)
+		return err
 	}
 	return buildTarget(here, cfg, preBuild, out)
 }
