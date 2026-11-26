@@ -134,13 +134,13 @@ repository, so an origin needing them can fail to fetch.
 # unboxing game
 
 the verbs a go project needs that go itself does not know it needs. with Go
-1.27.4 or newer, build once with `go build -o bin/game ./cmd/game`, then run
-`bin/game build` and `bin/game install`. install copies that binary to
-`~/.local/bin`; `--dir DIR` or `GAME_INSTALL_DIR` chooses another directory.
+1.27.4 or newer, install the latest release with:
 
-add it to your PATH if it is not there already. a fresh build without a
-never-words list can do everything except release; configure the list and
-build again before releasing.
+    go install github.com/janearc/game/cmd/game@latest
+
+put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if GOBIN is
+set. to build a stamped game with your never-words list for releases, see
+[the guide](doc/guide.md#get-it-and-build-it).
 
 doc/getting-started.md takes a project to its first release, and
 doc/maintainers.md, "game for maintainers", takes it on from there.
@@ -197,6 +197,7 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
                   unknown means stop admissions and drain.
     game build    every cmd/* into bin/, stamped; `build NAME` a target,
                   `build stack` a whole stack, `build docker` an image
+                  `--unattended` skips pre-build, including nested builds
     game lint     whatever lint your config describes, counted; zero of
                   it is what a release asks for. `lint harden` in .game
                   holds the tree to the harden rule below, and a release

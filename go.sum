@@ -59,6 +59,8 @@ github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/janearc/libtheme-css v0.0.0-20261021174633-4653bf53c423 h1:LWId5hUQPQvhc83rWNVOgvqTbXwi1XXE+I6l7DQMkUI=
 github.com/janearc/libtheme-css v0.0.0-20261021174633-4653bf53c423/go.mod h1:id3rd2zbuEjfPAA/t3y4PCASIG8+8omxWsfiqp9yBwE=
+github.com/janearc/libtheme-css v0.4.6 h1:GMAbFlTWD3nwt7Kiho+TgVH6eZHr/cWqQLimqg08M7c=
+github.com/janearc/libtheme-css v0.4.6/go.mod h1:SuCNBt7UJIAWf2ieOfm/tYrIv5OpGZZM9nhrsHrPIuk=
 github.com/janearc/puzzlemouth v0.1.4 h1:TuWI6dYW2/b11wkAYydxNLNARGjMv5RkVDiFtxR2bUI=
 github.com/janearc/puzzlemouth v0.1.4/go.mod h1:dNyLZyKEOJMejxcuM1DJaxQNLeSVFgCa4JWHpUY6lIw=
 github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 h1:BQSFePA1RWJOlocH6Fxy8MmwDt+yVQYULKfN0RoTN8A=

@@ -3,13 +3,9 @@
 ## you're busy. here's the flow
 
 ```sh
-# add your road
-$ mkdir path/to/reponame-road.git
-$ git init path/to/reponame-road.git --bare
-$ git remote add reponame path/to/reponame-road.git
-
-# get a local copy
-$ git clone path/reponame-road.git reponame
+# clone an existing road and configure the project and dist as described
+# in the guide; replace this path and the branch names with yours
+$ git clone path/to/reponame-road.git reponame
 $ cd reponame
 
 # get a branch for your release candidate
@@ -17,8 +13,8 @@ $ git checkout -b rc-v1.2.3
 # [ ... you commit, agents commit ... ]
 
 # pull in the branches & merge
-$ git fetch reponame
-$ git merge reponame/agentname/branchname
+$ git fetch origin
+$ git merge origin/agentname/branchname
 
 # run tests
 $ game check --cover
@@ -29,30 +25,41 @@ $ game sweep
 
 # now you're ready to release to your dist, presumably github
 $ game release v1.2.3
-$ game release push v1.2.3 --publish [ --sign ]
+$ git show --root -p refs/game/release/v1.2.3
+$ game release push v1.2.3 --publish --dry-run
+$ game release push v1.2.3 --publish
 ```
+
+`--publish` confirms a push outside this machine; add `--sign` if you want
+to sign the tag. `game check` formats files in place. commit any changes it
+leaves before preparing the release. the installed game needs a baked
+never-words list to pass sweep and prepare a release; see
+[first-time setup](getting-started.md#2-game-config) and
+[project configuration](guide.md#tell-game-about-a-project).
 
 ## longer docs for the curious
 
-getting-started takes a project from `game config` to its first release.
+[getting started](getting-started.md) takes a project from configuration to
+its first release.
 this is what comes after: keeping a project on game, release after
 release. each part is something game does that you cannot see from the
 verbs, with the command that shows it.
 
 ## the road is the source; the dist is releases
 
-the road takes every commit. the dist takes only releases: `game release
-push` makes one flat commit on the dist's main, so the commits on the
-road never reach it, and the dist's commits are in no road.
+the road takes every commit. the dist takes only releases: `game release`
+prepares a flat commit on the dist's main without the road's working
+history. if the released tree already matches the dist's main, game reuses
+that commit instead of making another.
 
     game trees                  the road and the dist this tree pushes to
     game history                the latest release on the dist and the
                                 last three commits here, and who made
                                 each
 
-so the dist's main runs ahead of the road's history in its own line, and
-it is never the place to read source. branch from the road. a fix found
-in a release is made on the road and released again.
+the dist contains the released source, but its commits do not preserve the
+road's working history. branch from the road. a fix found in a release is
+made on the road and released again.
 
 `game pull` and `game merge` use git for the working-tree update. the go-git
 version game carries only supports fast-forward merges, and its pull changes
@@ -138,7 +145,9 @@ to pin one exact version instead, use go's own `tool` line:
 
 the `game` line asks for at least a version of the game on your PATH. the
 `tool` line pins one that go builds. pin with the tool line; refuse an
-old game with the `game` line.
+old game with the `game` line. replace the example version with the release
+you need. a fresh tool build has no baked never-words list, so use your
+configured, stamped Game binary for sweep and release.
 
 ## .mutants names lines whole
 
@@ -209,11 +218,19 @@ containing folder.
 ## a release, step by step
 
     game release v0.5.0         checks, then prepares the release commit
-    game release diff v0.5.0    what that commit would publish
+    git show --root -p refs/game/release/v0.5.0
+                                inspect the prepared commit and patch
+    game release push v0.5.0 --publish --dry-run
+                                preview the push without writing
     game release push v0.5.0 --publish
                                 sends it to the dist
 
-`game release TAG` stops at the first of these that fails:
+`game release diff TAG` previews a release from the current HEAD and
+settings against the current dist; it does not read the prepared ref. if
+either has changed after preparation, the preview can differ from what
+`release push` sends. inspect the prepared ref as above before pushing.
+
+`game release TAG` checks, among other things:
 
 - the game itself was built by game, so it can say which commit it is
 - the tree holds no claim (`game unstick` first)
@@ -236,8 +253,9 @@ this detects changes still present after checks. it cannot detect a checkout
 changed and restored during them, or prove that configuration read before
 capture matched that commit.
 
-then it fetches the dist's main, and makes one commit of that tree without
-the `omit` paths, on that main as its parent. it sweeps the release tree and
+then it fetches the dist's main and prepares the tree without the `omit`
+paths. it makes one commit on that main as its parent, or reuses main if its
+tree already matches. it sweeps the release tree and
 your config's setting values for fixed patterns, the never-words and the
 author. it does not sweep the road's history. any hit refuses the release.
 
@@ -251,9 +269,10 @@ identify the same location. an existing non-game hook is left untouched, and
 Git can bypass hooks.
 
 a commit that passes is kept at `refs/game/release/TAG` in this
-repository, and nowhere else yet. what a release writes, then: the
+repository. what a release writes, then: the
 guard, what the checks build in `bin/`, the dist's main fetched, and
-that one ref.
+that one ref. the ref can point to the existing dist commit when its tree
+already matches.
 
 `game release push TAG` checks the dist and requests an atomic push. Git's
 atomic guarantee applies to one destination. Game refuses multiple push URLs
@@ -283,8 +302,10 @@ root-relative `PATH` entries or source paths, and quoted `PATH`, are refused.
 
 when it stops halfway:
 
-- a prepare that stopped wrote no release ref: fix what it said, and
-  run it again
+- a prepare that stopped did not write a new release ref. an older
+  `refs/game/release/TAG` may still exist and be pushable. inspect it with
+  `git show refs/game/release/TAG`, fix the failure, and prepare successfully
+  again before pushing
 - a push that stopped can have reached the dist even if the response was lost.
   With `--pr`, the branch and tag can be pushed before creating the pull
   request fails. Inspect the dist's branch and tag, and the PR when
@@ -300,10 +321,11 @@ when it stops halfway:
 ## releasing a stack
 
 a member is released before the project that requires it, and the
-requirement is moved between the two:
+requirement is moved between the two. this example starts in the directory
+containing sibling checkouts `celestial` and `celestial-data`:
 
     cd celestial && game release v0.0.8 && game release push v0.0.8 --publish
-    cd celestial-data && go get github.com/janearc/celestial@v0.0.8
+    cd ../celestial-data && go get github.com/janearc/celestial@v0.0.8
     game check && git commit -am "celestial v0.0.8"
     game release v0.3.1 && game release push v0.3.1 --publish
 

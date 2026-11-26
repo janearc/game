@@ -42,6 +42,18 @@ or a bootstrap script.
 
 ## get it and build it
 
+install the latest release with Go:
+
+```sh
+go install github.com/janearc/game/cmd/game@latest
+```
+
+put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if GOBIN is
+set. this binary can run game, but has no configured never-words list: its
+`game sweep` cannot report a clean tree, and it cannot prepare a release.
+for a stamped build with your own list, clone the source and build game from
+it:
+
 ```sh
 git clone https://github.com/janearc/game.git
 cd game
@@ -72,6 +84,12 @@ bin/game install --dir "$HOME/bin"
 a downloaded source archive can build too. use a Git clone when you need
 the commit stamp or want to release. if your executable is named `game5`,
 use that name in these examples.
+
+`game build --unattended` skips a configured `pre-build` target and says it
+did so. use it on a machine that cannot run that target, such as a hosted
+runner without the project's sources. it sets `GAME_UNATTENDED` for nested
+game builds, which also skip `pre-build`; a nonempty `GAME_UNATTENDED` in
+the environment has the same effect. checks in the skipped target do not run.
 
 ### build signatures
 

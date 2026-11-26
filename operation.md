@@ -67,6 +67,9 @@ nor its hash reaches a commit. the salt is made once and kept beside the list,
 in `sweep.salt`, so the same list builds the same binary. game refuses an
 empty or symlinked salt instead of replacing it.
 
+the binary contains the salt and hashes, so someone with it can check
+guesses against the list. the hashes do not keep predictable words secret.
+
 move an empty salt aside before rebuilding. if an existing salt has multiple
 hard links and needs its permissions tightened, give it a private copy first.
 

@@ -1,8 +1,8 @@
 # changelog
 
-## v0.5.2 25 nov 
+## v0.5.3 26 nov
 
-- docs: minor update to `doc/maintainers.md`
+- moderate doc patch
 
 ### added
 
@@ -10,6 +10,14 @@
   that cannot meet it, such as a hosted runner without the project's
   sources. it sets `GAME_UNATTENDED`, so a `game build` run by a target's
   step skips it too.
+
+### fixed
+
+- use a published `libtheme-css` release so `go install` can resolve it.
+
+## v0.5.2 25 nov
+
+- docs: minor update to `doc/maintainers.md`
 
 ## v0.5.1 24 nov
 

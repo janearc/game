@@ -45,6 +45,15 @@ should set game home.
 
 we built game to make coding with agents less stressful.
 
+## install game
+
+    go install github.com/janearc/game/cmd/game@latest
+
+put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if GOBIN is
+set. this installs a game without a configured never-words list: its sweep
+cannot report a clean tree, and it cannot prepare releases. to make a stamped
+game with your list, build from a clone:
+
 ## build game, then let game build game
 
     # use git to get game
@@ -83,6 +92,9 @@ make releases.
 
 ## 2. game config
 
+create `~/.config/game/config` for your personal settings. the examples
+below are lines to add to that file; replace their values with your own.
+
     author  Ada
 
 claude has a tendency to say 'Ada said on 09-25...' and nobody needs this. so
@@ -90,10 +102,15 @@ the sweep refuses your name in shipped files.
 
     words   ~/.config/game/sweep.words
 
-these words reject a release. for example, if you live in springfield on
-blossom drive, you can't really trust an agent to not include that somewhere,
-so you might add springfield and blossom to your sweep words. these are
-hashed, and you will not be able to pull them out through binary extraction.
+create the list at that path with one word or two- or three-word name per
+line. for example, you might list a place name or street name you do not
+want in a release. game embeds salted hashes, not the plain words, in the
+binary. the salt is embedded too, so someone with the binary can test
+guesses against those hashes; do not treat them as secret.
+
+after setting `words`, run `bin/game build` in your game clone to bake the
+list into the binary, then `bin/game install` to install it. rebuild and
+install again whenever the list changes.
 
     cover 80
 
@@ -114,8 +131,9 @@ game reads that committed version for the release.
         road ~/roots/game-road.git
         dist git@github.com:you/game
 
-pretty simple, project name and the location of your road and dist. you don't
-have to have a dist, you do have to have a road.
+the project name connects the project to its road and dist. you can build
+and test without either; configure a road to push work and a dist to prepare
+a release.
 
 for a project whose game files should stay on the road, add `quiet` to
 its project line:
