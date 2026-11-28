@@ -25,6 +25,10 @@ import (
 // results is where records are filed, under the repository.
 const results = config.Game5 + "/testing/results"
 
+// ResultsFolder is where records and outcomes are filed, under the
+// repository, for a caller that says where.
+const ResultsFolder = results
+
 // ending is the end of a record's file name.
 const ending = ".json"
 

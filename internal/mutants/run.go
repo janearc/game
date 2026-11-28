@@ -39,10 +39,19 @@ type Options struct {
 	// workers is how many mutants run at once, each in a copy of the
 	// tree of its own.
 	workers int
-	// timeout is how long a mutant's tests may run before it is taken as
-	// killed. each package's unchanged suite has five times as long before
-	// it counts as broken.
+	// timeout, when more than nothing, is how long every mutant's tests
+	// may run before it is taken as killed, whatever the package.
+	//
+	// with none, each package's mutants have suiteMargin times the time
+	// its own unchanged suite took, and not less than timeoutFloor.
 	timeout time.Duration
+	// packages, when set, are the directories from the module root the
+	// run is limited to, as the run's own lines name them. only narrows
+	// the mutants within them.
+	packages []string
+	// limits is each package's mutant timeout, by its directory, once
+	// the suites are measured. it is used when timeout is nothing.
+	limits map[string]time.Duration
 	// bench runs each suite unchanged, times it, and stops. the report then
 	// holds the suites and no outcomes, and Estimate reads them.
 	bench bool
@@ -64,6 +73,23 @@ type Options struct {
 	// recorded gets every mutant's report line as it finishes, whatever
 	// its state, if it is set.
 	recorded func(string)
+	// filed gets every mutant's outcome as it finishes, but those of a
+	// mutant that was stopped, if it is set.
+	filed func(Outcome)
+	// gaveUp gets each package whose unchanged suite could not be run
+	// and why, if it is set.
+	gaveUp func(dir, why string)
+	// outside gets the digest of what lies beside the tree, once it is
+	// copied, and afterCopy is called then, if they are set.
+	outside   func(string, error)
+	afterCopy func()
+	// reused gets how many of the kept mutants have a known outcome that
+	// stands, if it is set.
+	reused func(int)
+	// known gives the outcome a mutant already has, if it is set and has
+	// one. a known outcome of a state that decides something stands for
+	// a run of the mutant.
+	known func(Mutant) (Outcome, bool)
 	// estimated gets how many mutants will run and the longest the run
 	// should take, once the suites are timed, if it is set.
 	estimated func(int, time.Duration)
@@ -262,8 +288,14 @@ func (asked Options) Telling(tell func(string)) Options {
 // String is the options as the run says them when it starts: the
 // workers, the time a mutant has, and what narrows or shortens it.
 func (asked Options) String() string {
-	said := fmt.Sprintf("%d workers, %s a mutant", asked.workers,
-		asked.timeout)
+	allowed := "a measured time for each package"
+	if asked.timeout > noDuration {
+		allowed = asked.timeout.String() + " a mutant"
+	}
+	said := fmt.Sprintf("%d workers, %s", asked.workers, allowed)
+	if count.Positive(len(asked.packages)) {
+		said += ", packages " + strings.Join(asked.packages, ", ")
+	}
 	if asked.only != nil {
 		said += ", only " + asked.only.String()
 	}
@@ -480,15 +512,12 @@ func (made Outcome) line() string {
 }
 
 // ParseAgain reads an earlier report and returns the names of the
-// mutants that survived or timed out, for Options.Again. both are
-// unknown until they run again.
+// mutants that survived, for Options.Again. one that timed out was
+// counted killed, and is not run again.
 func ParseAgain(text string) map[string]bool {
 	again := map[string]bool{}
 	for line := range strings.SplitSeq(text, "\n") {
 		rest, found := strings.CutPrefix(line, "survived")
-		if !found {
-			rest, found = strings.CutPrefix(line, "timed out")
-		}
 		if !found {
 			continue
 		}
@@ -522,6 +551,9 @@ func gather(root string, pkgs []pkg, opts Options) ([]work, []string, error) {
 	var all []work
 	var untested []string
 	for _, in := range pkgs {
+		if !opts.inPackages(in.dir) {
+			continue
+		}
 		if !in.tested {
 			untested = append(untested, in.dir)
 			opts.say(
@@ -604,6 +636,9 @@ func Run(ctx context.Context, root string, opts Options) (*Report, error) {
 	defer opts.world.Remove()
 	pkgs, broken, err := packages(root, opts.world)
 	if err != nil {
+		return nil, err
+	}
+	if err := opts.checkPackages(pkgs); err != nil {
 		return nil, err
 	}
 	all, untested, err := gather(root, pkgs, opts)
@@ -1223,6 +1258,7 @@ func runAll(
 	if err != nil {
 		return ran{broken: []string{"copying the tree: " + err.Error()}}
 	}
+	opts.copied(root, outside, len(trees))
 	first := trees[count.First]
 	kept, broken, rest, suites := sound(ctx, first, all, opts)
 	if count.Positive(len(kept)) && ctx.Err() == nil {
@@ -1238,9 +1274,15 @@ func runAll(
 	if opts.bench {
 		return ran{broken: broken, suites: suites}
 	}
-	if refused := tooShort(suites, opts.timeout); refused != nil {
-		return ran{broken: broken, suites: suites, refused: refused}
+	if opts.timeout > noDuration {
+		refused := tooShort(suites, opts.timeout)
+		if refused != nil {
+			return ran{broken: broken, suites: suites, refused: refused}
+		}
+	} else {
+		opts = opts.measured(suites)
 	}
+	opts.preview(kept)
 	made := runKept(ctx, trees, kept, rest, opts)
 	made.broken, made.suites = broken, suites
 	return made
@@ -1348,7 +1390,11 @@ func (run *running) worker(tree string) {
 // timed by the run's clock; the census reads the clock no more than it
 // did, and takes no time.
 func (run *running) one(tree string, index int) (Outcome, time.Duration, bool) {
-	job, bound := run.kept[index], run.opts.timeout
+	job := run.kept[index]
+	bound := run.opts.limitOf(job.in.dir)
+	if made, standing := run.opts.standing(job.mutant); standing {
+		return made, noDuration, false
+	}
 	files, world := run.opts.files, run.opts.world
 	if !run.opts.sampled {
 		made, damaged := runOne(run.ctx, tree, job, bound, files, world)
@@ -1455,11 +1501,10 @@ func (every *census) record(index int, made Outcome, _ time.Duration) {
 // lines is nothing: a census says its tally and no estimate.
 func (*census) lines() []string { return nil }
 
-// the bounds the docs give: an unchanged suite has five times a mutant's
-// timeout, a build as long again as its tests, and go test five seconds
-// to let go of its output once it is stopped.
+// the bounds the docs give: a mutant's build as long again as its
+// tests, and go test five seconds to let go of its output once it is
+// stopped. an unchanged suite has no limit at all.
 const (
-	suiteTimes = 5               // defined by the docs: five times
 	buildTimes = 2               // defined by the docs: as long again
 	waitDelay  = 5 * time.Second // defined by the docs: five seconds
 )
@@ -1508,6 +1553,9 @@ func follow(done <-chan int, outcomes []Outcome, total int, opts Options,
 func (asked Options) tellDecided(made Outcome) {
 	if asked.recorded != nil {
 		asked.recorded(made.line())
+	}
+	if asked.filed != nil && made.state != stoppedState {
+		asked.filed(made)
 	}
 	if asked.decided == nil {
 		return
@@ -1565,8 +1613,10 @@ func (far *progress) report() {
 	far.tick.Reset(far.opts.quietFor)
 }
 
-// sound runs each package's suite unchanged in a copy, with five times a
-// mutant's time, and keeps the mutants of the packages whose suites pass.
+// sound runs each package's suite unchanged in a copy, with no limit at
+// all, timing it, and keeps the mutants of the packages whose suites
+// pass.
+//
 // broken lists the packages whose suites do not. a cancelled ctx returns the
 // mutants not yet judged.
 func sound(
@@ -1609,22 +1659,22 @@ type judging struct {
 // was cancelled under it.
 func (judge *judging) suite(in pkg) bool {
 	world := judge.opts.world
-	bound := suiteTimes * judge.opts.timeout
-	if err := warm(judge.ctx, judge.tree, in, bound, world); err != nil &&
+	if err := warm(judge.ctx, judge.tree, in, noDuration, world); err != nil &&
 		judge.ctx.Err() == nil {
 		judge.opts.say("unchanged: %s cache warm failed: %v; "+
 			"suite timing may include compilation", in.dir, err)
 	}
 	began := judge.opts.now()
-	output, err, _ := test(judge.ctx, judge.tree, in, bound, world)
+	output, err, _ := test(judge.ctx, judge.tree, in, noDuration, world)
 	if judge.ctx.Err() != nil {
 		return true
 	}
 	judge.passed[in.dir] = err == nil
 	if err != nil {
-		said := firstLine(output, err)
+		said := unchangedFailure(output, err)
 		judge.broken = append(judge.broken, in.dir+": "+said)
 		judge.opts.say("unchanged: %s fails: %s", in.dir, said)
+		judge.opts.unrun(in.dir, said)
 		return false
 	}
 	took := judge.opts.now().Sub(began)
@@ -1729,18 +1779,19 @@ func test(
 	timeout time.Duration,
 	world *contain.World,
 ) ([]byte, error, bool) {
-	// the build is not the tests' to time, so it has as long again
-	bound, cancel := context.WithTimeout(ctx, buildTimes*timeout)
+	// the build is not the tests' to time, so it has as long again. with
+	// no timeout, go test is given none either: -timeout 0.
+	bound, cancel := limited(ctx, timeout)
 	defer cancel()
 	// the package is in its module, so there is a way from one to the other
 	inModule, _ := filepath.Rel(in.module, in.dir)
 	// the first test failure stops the run. the source is checked where
 	// it is written, not here.
-	cmd := exec.CommandContext(
-		bound,
-		"nice", "go", "test", "-count=1", "-failfast", "-vet=off",
-		"-timeout", timeout.String(), "./"+filepath.ToSlash(inModule),
-	)
+	words := []string{"nice", "go", "test", "-count=1", "-failfast",
+		"-vet=off"}
+	words = append(words, "-timeout", goTimeout(timeout))
+	words = append(words, "./"+filepath.ToSlash(inModule))
+	cmd := exec.CommandContext(bound, words[count.First], words[count.One:]...)
 	cmd.Dir = filepath.Join(tree, in.module)
 	// each go test has a temp folder of its own, inside the worker's, and
 	// it goes as soon as go test returns. a test binary killed at its
@@ -1774,7 +1825,7 @@ func warm(
 	timeout time.Duration,
 	world *contain.World,
 ) error {
-	bound, cancel := context.WithTimeout(ctx, buildTimes*timeout)
+	bound, cancel := limited(ctx, timeout)
 	defer cancel()
 	inModule, _ := filepath.Rel(in.module, in.dir)
 	cmd := exec.CommandContext(
@@ -1837,13 +1888,18 @@ func classify(output []byte, err error, timedOut bool) (string, string) {
 	return "killed", strings.Join(tests, ",")
 }
 
+// linkerWarning is the start of a warning the linker prints, which says
+// nothing of why a run failed.
+const linkerWarning = "ld: warning:"
+
 // firstLine is the first line go printed that says something, skipping "#"
-// headings. with none, it is the error.
+// headings and the linker's warnings. with none, it is the error.
 func firstLine(output []byte, err error) string {
 	text := strings.TrimSpace(string(output))
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "#") {
+		if line != "" && !strings.HasPrefix(line, "#") &&
+			!strings.HasPrefix(line, linkerWarning) {
 			return line
 		}
 	}

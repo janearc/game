@@ -58,8 +58,8 @@ func TestMutantsVerdict(t *testing.T) {
 			want: "1 could not be run"},
 		{name: "survivors", states: []string{"survived", "survived"},
 			want: "2 survived"},
-		{name: "timed out", states: []string{"timed out", "timed out",
-			"timed out"}, want: "3 timed out"},
+		{name: "timed out counts killed", states: []string{"timed out",
+			"timed out", "timed out"}},
 		{name: "stale", stale: []string{"a"}, want: "1 stale"},
 		{name: "stopped", states: []string{"stopped"},
 			want: "stopped with 1"},
@@ -87,7 +87,7 @@ func TestMutantsVerdictSaysEveryReason(t *testing.T) {
 	}
 	err := verdictOf(everything, false)
 	for _, want := range []string{"2 could not be run", "1 survived",
-		"1 timed out", "1 stale", "stopped with 1"} {
+		"1 stale", "stopped with 1"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("every reason: %v lacks %q", err, want)
 		}
@@ -109,7 +109,7 @@ func TestMutantOptionsRefuseNonsense(t *testing.T) {
 		timeout           time.Duration
 	}{
 		{"--workers", "", "", count.Nothing, time.Second},
-		{"--timeout", "", "", count.One, time.Duration(count.Nothing)},
+		{"--timeout", "", "", count.One, -time.Second},
 		{"--only", "(", "", count.One, time.Second},
 	}
 	for _, each := range bad {
@@ -211,7 +211,7 @@ func TestTellMutantsSaysEachKind(t *testing.T) {
 		"broken: d.go f: a => b: why\n",
 		"survived: b.go:2 b.go f: a => b\n",
 		"timed out: c.go:3 c.go f: a => b\n",
-		"mutants: 6 run; killed 1, survived 1, timed out 1, " +
+		"mutants: 6 run; killed 2 (1 by timeout), survived 1, " +
 			"equivalent 1, would not build 1\n",
 	}
 	if out.String() != strings.Join(want, "") {
@@ -231,7 +231,7 @@ func TestTellMutantsSaysNothingOfACleanRun(t *testing.T) {
 	if err := tellMutants(&out, found, false); err != nil {
 		t.Errorf("a clean run: %v", err)
 	}
-	want := "mutants: 2 run; killed 1, survived 0, timed out 0, " +
+	want := "mutants: 2 run; killed 1 (0 by timeout), survived 0, " +
 		"equivalent 1, would not build 0\n"
 	if out.String() != want {
 		t.Errorf("told %q, want %q", out.String(), want)

@@ -1,5 +1,11 @@
 # changelog
 
+## v0.5.4 27 nov
+
+- fix: sweep incorrectly flagged http
+- fix: sweep incorrectly flagged `/home/`
+- fix: mutants runs discarded by default
+
 ## v0.5.3 26 nov
 
 - moderate doc patch

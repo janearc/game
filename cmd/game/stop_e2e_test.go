@@ -65,6 +65,8 @@ type stoppable struct {
 	out    *bytes.Buffer
 	note   string
 	report string
+	// module is the copy of the stoptiny module the run is over.
+	module string
 }
 
 // end ends the run's process and its group when the test is over. it also
@@ -105,6 +107,14 @@ func endNoted(note string) {
 // group of its own. the test ends it when it is done.
 func startRun(t *testing.T, home, tmpdir string) stoppable {
 	t.Helper()
+	return startRunAsking(t, home, tmpdir, true)
+}
+
+// startRunAsking is startRun, with --report PATH when asked, and with
+// no flag for where results go when not.
+func startRunAsking(t *testing.T, home, tmpdir string,
+	reporting bool) stoppable {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -115,15 +125,18 @@ func startRun(t *testing.T, home, tmpdir string) stoppable {
 	}
 	run := stoppable{t: t, out: &bytes.Buffer{},
 		note:   filepath.Join(t.TempDir(), "note"),
-		report: filepath.Join(t.TempDir(), "report")}
+		report: filepath.Join(t.TempDir(), "report"), module: module}
 	// the tests are given none of this process's variables, so the note
 	// is named in a file beside the source
 	named := filepath.Join(module, "note.path")
 	if err := os.WriteFile(named, []byte(run.note), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run.cmd = exec.Command(self, "mutants", "--workers", "1", "--timeout",
-		"60s", "--report", run.report)
+	words := []string{"mutants", "--workers", "1", "--timeout", "60s"}
+	if reporting {
+		words = append(words, "--report", run.report)
+	}
+	run.cmd = exec.Command(self, words...)
 	run.cmd.Dir = module
 	run.cmd.Env = append(os.Environ(), asMain+"=1", "GAME_HOME="+t.TempDir(),
 		"HOME="+home, "TMPDIR="+tmpdir)

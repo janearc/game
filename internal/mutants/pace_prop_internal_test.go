@@ -197,7 +197,7 @@ func tallies(kept []work, made ending) map[string]tally {
 		in.total++
 		switch state := made.outcomes[index].state; {
 		case state == cancelled:
-		case state == "killed":
+		case state == "killed" || state == "timed out":
 			in.run, in.killed = in.run+count.One, in.killed+count.One
 		case state == "survived" &&
 			made.letBy[job.mutant.Name()] == "":

@@ -368,6 +368,12 @@ type mutationFiling struct {
 	dir, module string
 	keyed       map[string]keys.Key
 	again       func() ([]keys.Key, error)
+	// byDir is the key of the packages of every module under dir, nested
+	// ones included, by directory, and why is why a module has none.
+	// rekey makes them again.
+	byDir map[string]keys.Key
+	why   map[string]string
+	rekey func() (map[string]keys.Key, map[string]string)
 }
 
 // beforeMutants keys the module's packages for filing, as status keys
@@ -385,12 +391,17 @@ func beforeMutants(dir string, cfg config.Config, by runner,
 		again: func() ([]keys.Key, error) {
 			return testKeys(dir, cfg, by, measured)
 		}}
-	made, err := testKeys(dir, cfg, by, measured)
-	if err != nil {
-		mutationNotFiled(errs, err)
+	pending.rekey = func() (map[string]keys.Key, map[string]string) {
+		again := moduleKeys(dir, cfg, by, measured)
+		return again.byDir, again.why
+	}
+	found := moduleKeys(dir, cfg, by, measured)
+	pending.byDir, pending.why = found.byDir, found.why
+	if found.rootFail != nil {
+		mutationNotFiled(errs, found.rootFail)
 		return pending
 	}
-	for _, key := range made {
+	for _, key := range found.root {
 		pending.keyed[key.Package] = key
 	}
 	return pending

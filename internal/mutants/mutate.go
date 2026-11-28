@@ -36,6 +36,20 @@ type Mutant struct {
 	// operator is the kind of change: arithmetic, comparison, sign,
 	// literal, call, negate or empty. a sample deals by it.
 	operator string
+	// occurrence is which of the mutants of the same name in its
+	// function this is, from none: two changes of the same text in one
+	// function are told apart by it and not by the line, which moves.
+	occurrence int
+}
+
+// Identity is the mutant as it is known across runs: its name, and
+// when the function has another change of the same text, which of them
+// it is.
+func (mutant Mutant) Identity() string {
+	if mutant.occurrence == 0 {
+		return mutant.Name()
+	}
+	return fmt.Sprintf("%s #%d", mutant.Name(), mutant.occurrence)
 }
 
 // File is the file's path from the repository root.
@@ -126,7 +140,19 @@ func of(root, rel string) ([]Mutant, error) {
 		walk.parents = nil
 		ast.Inspect(declaration, walk.visit)
 	}
-	return walk.mutants, nil
+	return numbered(walk.mutants), nil
+}
+
+// numbered is the mutants with each given which of its name it is in
+// its function, in the order they were found.
+func numbered(found []Mutant) []Mutant {
+	seen := map[string]int{}
+	for at := range found {
+		name := found[at].Name()
+		found[at].occurrence = seen[name]
+		seen[name]++
+	}
+	return found
 }
 
 // walker holds one file's parse while its mutants are made.

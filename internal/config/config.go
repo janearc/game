@@ -639,13 +639,31 @@ func Load(whose, home, repo string) (Config, error) {
 	}
 	cfg.dotfile = dotfile
 	cfg.named, cfg.namedBy = named(cfg.name, repo)
-	for name, value := range cfg.projects[cfg.named].set {
+	cfg.applyProjectSettings(cfg.named)
+	return cfg, nil
+}
+
+// ReadProjectSettings reads the builder's configured values for one project.
+// Repository files and hooks are outside this operation.
+func ReadProjectSettings(whose, home, project string) (map[string]string, error) {
+	if whose == "" {
+		return nil, nil
+	}
+	cfg := defaults(home, "")
+	if err := cfg.fold(filepath.Join(whose, ".config", "game", "config"), home, true); err != nil {
+		return nil, err
+	}
+	cfg.applyProjectSettings(project)
+	return cfg.set, nil
+}
+
+func (cfg *Config) applyProjectSettings(project string) {
+	for name, value := range cfg.projects[project].set {
 		if cfg.set == nil {
 			cfg.set = map[string]string{}
 		}
 		cfg.set[name] = value
 	}
-	return cfg, nil
 }
 
 // Mine is the block for the project the repository says it is, and whether

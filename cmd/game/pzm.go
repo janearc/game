@@ -64,11 +64,17 @@ var (
 		valueFlag("workers", "tests a collection runs at once"),
 	}
 	mutantPzmFlags = []pzmFlag{
-		valueFlag("only", "a regular expression for file:function"),
-		valueFlag("again", "an earlier report's surviving mutants"),
-		valueFlag("report", "where to write the mutation report"),
-		valueFlag("workers", "how many mutants run at once"),
-		valueFlag("timeout", "how long one mutant's tests may run"),
+		valueFlag("package", "packages by directory, comma apart, as "+
+			"the run names them"),
+		valueFlag("only", "narrow the mutants by a regexp on "+
+			"file:function"),
+		valueFlag("again", "a report's survivors; with no path, the "+
+			"store's"),
+		valueFlag("report", "an extra copy of the report, here"),
+		valueFlag("workers", "mutants at once; the default is the "+
+			"machine's"),
+		valueFlag("timeout", "override the measured time, for all "+
+			"mutants"),
 		switchFlag("bench", "estimate the run without mutating"),
 		switchFlag("sample", "run a sample, not every mutant"),
 		valueFlag("within",
@@ -412,7 +418,25 @@ func normalizePzmArgs(args []string) []string {
 			}
 		}
 	}
-	return out
+	return bareAgain(out)
+}
+
+// bareAgain is the words of a mutants line with a --again that has no
+// path, last or before another flag, written --again= so that pzm takes
+// it as given and empty. a path that begins with a dash must be written
+// --again=PATH.
+func bareAgain(words []string) []string {
+	if len(words) == count.Nothing || words[count.First] != "mutants" {
+		return words
+	}
+	for at, word := range words {
+		last := at == count.Last(len(words))
+		if word == "--again" && (last ||
+			strings.HasPrefix(words[at+count.One], "-")) {
+			words[at] = "--again="
+		}
+	}
+	return words
 }
 
 // runPzm runs game through pzm with its input and output given.

@@ -78,7 +78,9 @@ func TestEveryVerbWithFlagsRefusesAnUnknownFlagAndAMissingValue(t *testing.T) {
 			t.Errorf("%s --nonesuch: %v", described.name, err)
 		}
 		for _, flag := range described.flags {
-			if flag.kind == pzmSwitch {
+			if flag.kind == pzmSwitch || described.name == "mutants" &&
+				flag.name == "again" {
+				// a bare --again is the store's survivors
 				continue
 			}
 			_, err := parsedCall(described.name, []string{"--" + flag.name})

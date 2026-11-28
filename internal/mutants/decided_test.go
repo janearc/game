@@ -45,7 +45,8 @@ func answerOneEach(t *testing.T) string {
 	return root
 }
 
-// TestARunSaysEachSurvivorAndTimeoutAsItIsDecided: --again reads them.
+// TestARunSaysEachSurvivorAndTimeoutAsItIsDecided: --again reads the
+// survivor, and not the timeout, which counted killed.
 func TestARunSaysEachSurvivorAndTimeoutAsItIsDecided(t *testing.T) {
 	root := answerOneEach(t)
 	got := &decidedLines{}
@@ -66,9 +67,9 @@ func TestARunSaysEachSurvivorAndTimeoutAsItIsDecided(t *testing.T) {
 		t.Errorf("said\n%q\nwant\n%q", got.lines, want)
 	}
 	again := mutants.ParseAgain(strings.Join(got.lines, "\n"))
-	if len(again) != len(want) {
-		t.Errorf("--again reads %d of the %d lines said", len(again),
-			len(want))
+	if len(again) != count.One {
+		t.Errorf("--again reads %d of the %d lines said, want the "+
+			"survivor alone", len(again), len(want))
 	}
 }
 

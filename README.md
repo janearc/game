@@ -73,8 +73,8 @@ a `game 0.5.0` line says the least game a file needs, in your config as in
 a `.game`. an older game that meets it says which file asked and where a
 newer game is, instead of naming the first key it does not know.
 
-the limit is per process: mutants with `--workers W` can use up to W
-times N in all.
+the limit is per process: mutants with W workers (the processors game may
+use, less two, unless `--workers` says) can use up to W times N in all.
 
 before that commit goes out, game sweeps it for what agents leak without
 noticing: session urls, file paths from this machine, email addresses,
@@ -158,18 +158,26 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
     game mutants  the mutation run: the source changed one thing at a time,
                   the tests run against each; what survives is listed, and
                   .mutants names the changes that make no difference.
-                  each survivor and each timeout is printed on its own
-                  line the moment it is decided, in the form of the
-                  report (`survived   file:line name`), so a long run
-                  can be fixed while it runs; a saved copy of those
-                  lines goes to `--again`. the tally at the end names
-                  them again.
+                  it needs no flag: each package's suite is timed and its
+                  mutants get twice that, the workers are the machine's
+                  processors less two, and each outcome is filed in
+                  .game5/testing/results as it finishes, so a run that is
+                  stopped or killed keeps what it found; run it again and
+                  it says `reused N, running M` and runs only the rest.
+                  each survivor is printed on its own line the moment it
+                  is decided, in the form of the report (`survived
+                  file:line name`); a mutant that times out counts as
+                  killed and is labelled `timed out`. the tally at the
+                  end names them again. `--package planet,scene/generate`
+                  limits it to packages by directory, `--only REGEXP`
+                  narrows the mutants, `--again` runs the survivors,
+                  `--report FILE` writes an extra copy, `--workers` and
+                  `--timeout` override.
                   SIGINT or SIGTERM stops the run, which still writes
-                  --report (a first line says it is partial and how many
-                  mutants were not reached), tells its tally, and exits
-                  nonzero. `--timeout` must be at least twice the time the
-                  unchanged suite takes; with less, the run refuses to
-                  start and says the suite's time and the timeout to give.
+                  --report if given (a first line says it is partial and
+                  how many mutants were not reached), tells its tally, and
+                  exits nonzero. a package whose tests fail unchanged
+                  fails the run, naming the tests.
                   the copies of the tree are made in `$TMPDIR` when that is
                   a folder outside /var/folders, and otherwise in
                   game/mutants in your user cache folder

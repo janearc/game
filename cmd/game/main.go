@@ -27,8 +27,16 @@
 //	                              its output and exit code are its own
 //	game lanes                    who has each queue's lanes, how far
 //	                              along, and who waits
-//	game mutants [--only RE] [--again FILE] [--report FILE]
-//	             [--workers N] [--timeout 20s] [--bench]
+//	game mutants [--package DIR,...] [--only RE] [--again [FILE]]
+//	             [--report FILE] [--workers N] [--timeout DURATION]
+//	             [--bench]
+//	                              no flag is needed: every outcome is filed
+//	                              in .game5/testing/results as it finishes,
+//	                              and run again it reuses what is filed and
+//	                              runs the rest. --package and --only
+//	                              narrow it, --again with no FILE runs the
+//	                              survivors filed, --report is an extra
+//	                              copy. the last line says where.
 //	                              the mutation run: every tested package's
 //	                              source changed one small thing at a
 //	                              time, its tests run against each change,
@@ -42,10 +50,17 @@
 //	                              difference, NAME :: WHY, one per line.
 //	                              --bench runs the suites unchanged, says
 //	                              how long the whole would take, and stops.
-//	                              --timeout must be at least twice the
-//	                              unchanged suite's time; with less the run
-//	                              refuses to start and says the suite's time
-//	                              and the timeout to give.
+//	                              each package's suite runs unchanged first,
+//	                              with no limit at all, and is timed.
+//	                              its mutants get twice that time, not less
+//	                              than 10s, and the run says each. a mutant
+//	                              that times out counts as killed, and the
+//	                              report says it timed out. --timeout sets
+//	                              one time for all, and must be at least
+//	                              twice the dearest suite's, or the run
+//	                              refuses to start and says the timeout to
+//	                              give. a package whose tests fail unchanged
+//	                              fails the run, naming the tests.
 //	                              the copies are made in $TMPDIR when that
 //	                              is a folder outside /var/folders, where
 //	                              Xcode does not measure coverage, and in

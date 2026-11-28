@@ -1,4 +1,4 @@
-written by `game signature` and committed. taken at 47dcdfa.
+written by `game signature` and committed. taken at d31f967.
 
 # signature
 
@@ -6,7 +6,7 @@ written by `game signature` and committed. taken at 47dcdfa.
 
 | directory | go | test | ratio | other | files |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| . | 0 | 0 | - | 1471 | 8 |
+| . | 0 | 0 | - | 1485 | 8 |
 | .game5 | 0 | 0 | - | 19 | 1 |
 | .game5/lint | 0 | 0 | - | 18 | 2 |
 | .game5/stack | 0 | 0 | - | 8 | 1 |
@@ -17,21 +17,22 @@ written by `game signature` and committed. taken at 47dcdfa.
 | .game5/testing/mutants/internal/sample | 0 | 0 | - | 21 | 1 |
 | .game5/testing/mutants/internal/signature | 0 | 0 | - | 3 | 2 |
 | art | 0 | 0 | - | 17 | 1 |
-| cmd/game | 13792 | 27241 | 2.0 | 6 | 226 |
+| cmd/game | 14465 | 28685 | 2.0 | 6 | 235 |
 | cmd/game/testdata | 0 | 0 | - | 197 | 2 |
 | cmd/game/testdata/stoptiny | 17 | 52 | 3.1 | 3 | 3 |
 | contrib/vim/ftdetect | 0 | 0 | - | 2 | 1 |
 | contrib/vim/ftplugin | 0 | 0 | - | 40 | 1 |
 | contrib/vim/syntax | 0 | 0 | - | 70 | 1 |
-| doc | 0 | 0 | - | 3417 | 21 |
+| doc | 0 | 0 | - | 3585 | 21 |
 | doc/lanes | 0 | 0 | - | 94 | 1 |
 | example | 0 | 0 | - | 33 | 1 |
-| internal/config | 3071 | 5511 | 1.8 | 0 | 41 |
+| gameconfig | 12 | 60 | 5.0 | 0 | 2 |
+| internal/config | 3089 | 5558 | 1.8 | 0 | 42 |
 | internal/config/testdata | 0 | 0 | - | 97 | 3 |
 | internal/config/testdata/real | 0 | 0 | - | 516 | 17 |
 | internal/contain | 393 | 1148 | 2.9 | 0 | 10 |
 | internal/count | 40 | 35 | 0.9 | 0 | 2 |
-| internal/evidence | 693 | 2095 | 3.0 | 0 | 9 |
+| internal/evidence | 990 | 2391 | 2.4 | 0 | 12 |
 | internal/gittest | 842 | 780 | 0.9 | 0 | 9 |
 | internal/keys | 668 | 2337 | 3.5 | 0 | 12 |
 | internal/lanes | 2204 | 4669 | 2.1 | 0 | 22 |
@@ -39,7 +40,7 @@ written by `game signature` and committed. taken at 47dcdfa.
 | internal/leftover | 21 | 59 | 2.8 | 0 | 2 |
 | internal/lint | 1779 | 3389 | 1.9 | 0 | 22 |
 | internal/lint/testdata | 0 | 0 | - | 105 | 1 |
-| internal/mutants | 2924 | 6285 | 2.1 | 0 | 39 |
+| internal/mutants | 3443 | 6987 | 2.0 | 0 | 48 |
 | internal/mutants/testdata | 0 | 0 | - | 226 | 1 |
 | internal/mutants/testdata/tiny | 21 | 29 | 1.4 | 3 | 3 |
 | internal/never | 186 | 569 | 3.1 | 0 | 4 |
@@ -57,19 +58,19 @@ written by `game signature` and committed. taken at 47dcdfa.
 | internal/stack | 886 | 1919 | 2.2 | 0 | 13 |
 | internal/stack/testdata | 0 | 0 | - | 87 | 1 |
 | internal/sticky | 257 | 976 | 3.8 | 0 | 6 |
-| internal/sweep | 512 | 1335 | 2.6 | 0 | 13 |
+| internal/sweep | 547 | 1335 | 2.4 | 0 | 13 |
 | internal/sweep/never | 0 | 0 | - | 18 | 1 |
 | internal/sweep/testdata | 0 | 0 | - | 34 | 1 |
 | internal/toolchain | 90 | 141 | 1.6 | 0 | 4 |
-| total | 34870 | 71070 | 2.0 | 6584 | 630 |
+| total | 36424 | 73619 | 2.0 | 6766 | 654 |
 
 ## by language
 
 | language | files | lines |
 | --- | ---: | ---: |
-| go | 149 | 34870 |
-| go test | 398 | 71070 |
-| markdown | 26 | 4694 |
+| go | 156 | 36424 |
+| go test | 415 | 73619 |
+| markdown | 26 | 4876 |
 | yaml | 8 | 708 |
 | game | 18 | 217 |
 | other | 31 | 965 |
@@ -82,12 +83,12 @@ packages by band.
 fewer            0
 about as many    4  ####
 twice           22  ######################
-five times       1  #
+five times       2  ##
 more             0
 ```
 
 ## totals
 
-lines     go 34870, go test 71070, everything 112524
-files     630
-packages  27
+lines     go 36424, go test 73619, everything 116809
+files     654
+packages  28

@@ -154,6 +154,12 @@ func mutationSaid(store *evidence.Store, key keys.Key, state standing,
 	if err := readPast(err, errs); err != nil {
 		return "", err
 	}
+	if !filed {
+		said, err := soFarSaid(store, key, errs)
+		if said != "" || err != nil {
+			return said, err
+		}
+	}
 	if !filed && state == stale {
 		made, filed, err = store.LatestMutation(key.Package)
 		if err := readPast(err, errs); err != nil {
@@ -167,6 +173,37 @@ func mutationSaid(store *evidence.Store, key keys.Key, state standing,
 		return "", nil
 	}
 	return "-", nil
+}
+
+// soFarSaid is what the outcomes filed under a key say when no score is
+// settled: how many were killed and how many survived. it is empty when
+// none of either is filed.
+func soFarSaid(store *evidence.Store, key keys.Key,
+	errs io.Writer) (string, error) {
+	filed, err := store.Outcomes(key.Package, key.Sum)
+	if err := readPast(err, errs); err != nil {
+		return "", err
+	}
+	var killed, survived int
+	var unrun bool
+	for _, made := range filed {
+		switch {
+		case made.Name == evidence.PackageName:
+			unrun = true
+		case made.State == "killed" || made.State == "timed out":
+			killed++
+		case made.State == "survived":
+			survived++
+		}
+	}
+	if count.None(killed+survived) && unrun {
+		return "broken: the unchanged suite did not pass", nil
+	}
+	if count.None(killed + survived) {
+		return "", nil
+	}
+	return fmt.Sprintf("%d killed, %d survived so far", killed,
+		survived), nil
 }
 
 // scoreSaid is a mutation result as the column says it: a census's score,

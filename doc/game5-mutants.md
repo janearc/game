@@ -47,10 +47,9 @@ the census does. then, for each package with a passing suite:
 2. the draw gives the order to run them in, from the seed.
 3. mutants are started in that order, package after package, at the
    workers asked.
-4. each outcome is recorded as it finishes. killed and survived count
-   in the score. a mutant that would not build, one `.mutants` lets
-   by, one that timed out and one that could not be run (broken) are
-   recorded as outside the score.
+4. each outcome is recorded as it finishes. killed, survived and timed
+   out (counted killed, and so said) are in the score. one that would
+   not build, one `.mutants` lets by and a broken one are outside it.
 5. after each record the package is asked whether to stop, and asked
    again before each of its mutants is started. once it says stop, no
    more of that package's mutants start.
@@ -108,6 +107,69 @@ the same as for a census report.
 
 while the run goes, the report fills as each mutant finishes, as the
 census's does.
+
+## the command
+
+    game mutants
+
+is the command, and it does the right thing with no flag. flags narrow
+it or override it.
+
+- the workers are the processors game may use (GOMAXPROCS, which the
+  dotfile's limit holds) less two, and one at the least.
+
+- each package's unchanged suite runs first, with no limit at all (go
+  test is given `-timeout 0`; Ctrl-C stops it), and its time is
+  measured. its mutants have twice that time, and not less than ten
+  seconds, and the run says each package's time as it starts.
+
+- a mutant that runs past it counts as killed, and is labelled
+  `timed out` in the report. the tally says `killed N (M by timeout)`.
+
+- every mutant's outcome is filed in the evidence store the moment it
+  finishes: see "a mutant's outcome" in `doc/game5-evidence.md`. a run
+  that is stopped or killed has kept every outcome it finished.
+
+- run it again, after a stop, a kill or a night, and it reuses every
+  outcome filed under a key that still holds (killed, timed out,
+  survived and unbuildable; broken runs again). it says `reused N,
+  running M`, and runs only the rest.
+
+- a package whose tests fail unchanged is not run, and the run fails,
+  naming the failing tests, or saying that the package did not build.
+  any package that could not be run makes the run exit nonzero.
+
+- the run's last line says where the outcomes are and how many were
+  filed and reused, and any outcomes not filed for want of a key.
+
+## flags that narrow
+
+`--package planet,scene/generate` limits the run to those packages. a
+name is a package's directory from the module root, exactly as the run's
+own lines name it (`.` is the root), never a pattern. one that is no
+package is refused before anything runs, with the nearest names.
+
+`--only REGEXP` narrows the mutants by file:function, within the
+packages selected, or within all.
+
+`--again` with no path runs the survivors the store holds: for each
+package, across every run it has outcomes from, a mutant's newest
+outcome decides, so a short run stopped later does not hide an older
+full run's survivors, and a mutant a later run killed is not one.
+
+it says how many came from which run. `--again PATH` reads a report
+file, as it always did, including one a build before this wrote.
+
+## flags that override
+
+`--workers N` is the number of mutants at once.
+
+`--timeout DURATION` gives every package the same time in place of its
+measured one; it must be at least twice the dearest suite's, or the run
+refuses to start and says the timeout to give.
+
+`--report PATH` is an extra copy of the report for people, written as
+the run goes. without it no file is written outside the store.
 
 the progress lines, every fifty mutants and after a quiet spell, say
 `about` how much time is left in a census. in a sample they say `at

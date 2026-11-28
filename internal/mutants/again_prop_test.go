@@ -41,7 +41,7 @@ func (prop againProperty) check(t *rapid.T) {
 		failing := prop.failing.Draw(t, "failing")
 		lines = append(lines, fmt.Sprintf("%-10s %s:%d %s\t%s", state,
 			file, line, name, failing))
-		if state == "survived" || state == "timed out" {
+		if state == "survived" {
 			want[name] = true
 		}
 	}

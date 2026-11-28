@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -53,9 +55,11 @@ var (
 	uuids = regexp.MustCompile(
 		`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`,
 	)
-	links = regexp.MustCompile(`https?://\S+`)
-	paths = regexp.MustCompile(
-		"/Us" + "ers/|~/me" + "sh|~/te" + "mp|~/va" + "r|/ho" + "me/",
+	links         = regexp.MustCompile(`https?://\S+`)
+	absolutePaths = regexp.MustCompile("/Us" + "ers/|/ho" + "me/")
+	relativePaths = regexp.MustCompile("~/me" + "sh|~/te" + "mp|~/va" + "r")
+	webLocations  = regexp.MustCompile(
+		`(?i)\bhttps?://[^\s<>"'\x60\\|,;()\[\]{}?#]+`,
 	)
 	emails = regexp.MustCompile(
 		`[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[a-z]{2,}`,
@@ -72,6 +76,37 @@ var (
 // bare checks if text holds a uuid not inside a link.
 func bare(text string) bool {
 	return uuids.MatchString(links.ReplaceAllString(text, ""))
+}
+
+// machinePath keeps filesystem paths while treating the path component
+// of a remote web address as a route on its host. Queries, fragments,
+// file URLs and shell home-relative paths are still scanned.
+func machinePath(text string) bool {
+	if relativePaths.MatchString(text) {
+		return true
+	}
+	if !absolutePaths.MatchString(text) {
+		return false
+	}
+	outsideWeb := webLocations.ReplaceAllStringFunc(text, func(location string) string {
+		if remoteWebLocation(location) {
+			return " "
+		}
+		return location
+	})
+	return absolutePaths.MatchString(outsideWeb)
+}
+
+// remoteWebLocation keeps local or ambiguous hosts in the scan. It does
+// not look up DNS or contact any address.
+func remoteWebLocation(location string) bool {
+	address, err := url.Parse(location)
+	if err != nil || address.User != nil || strings.Contains(address.Path, ":") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(address.Hostname(), "."))
+	return strings.Contains(host, ".") && net.ParseIP(host) == nil &&
+		!strings.HasSuffix(host, ".localhost") && !strings.HasSuffix(host, ".local")
 }
 
 // every is the count regexp has defined as all the matches there are.
@@ -167,7 +202,7 @@ var fixed = []struct {
 }{
 	{"session urls", urls.MatchString},
 	{"uuids", bare},
-	{"machine paths", paths.MatchString},
+	{"machine paths", machinePath},
 	{"email addresses", mailed},
 }
 

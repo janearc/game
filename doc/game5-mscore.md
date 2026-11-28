@@ -91,6 +91,11 @@ over `.mutation.json` files without a warning.
 when the package is stale, the column shows the newest mutation result
 filed for the package, as the other columns show the newest record.
 
+a package with outcomes filed under the current key and no settled
+score shows what it has so far:
+
+    12 killed, 3 survived so far
+
 a package never tested shows a result filed under the current key, and
 nothing otherwise, as its other columns show nothing.
 

@@ -215,13 +215,24 @@ is unchanged. run the full check when you need the full check. see
 ```sh
 game lint --look
 game sweep
-game mutants --bench
+game mutants
 ```
 
 lint applies the configured rules. sweep checks for things that should not
-ship, such as configured never-words and paths. `mutants --bench` estimates
-a mutation run without changing source. `game mutants` runs the mutation
-tests; it can be expensive. details are in [mutation testing](game5-mutants.md).
+ship, such as configured never-words and paths.
+
+`game mutants` is the command for the mutation run, and it takes no flags
+to do the right thing: it measures each package's suite and gives its
+mutants the time that needs, sizes its workers from the machine, and files
+every outcome as it finishes.
+
+stop it, or lose it, and run `game mutants` again: it reuses every outcome
+whose key holds, says `reused N, running M`, and runs only the rest. that
+is how a run of many hours is done across nights.
+
+flags narrow it (`--package planet`, `--only REGEXP`) or override it
+(`--workers`, `--timeout`). `game mutants --bench` estimates a run without
+changing source. details are in [mutation testing](game5-mutants.md).
 
 ## share a machine
 

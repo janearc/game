@@ -14,14 +14,13 @@ import (
 	"github.com/janearc/game/internal/mutants"
 )
 
-// with no flags, a run is two workers and twenty seconds a mutant: the
-// numbers its usage gives.
+// with no flags, a run has the machine's workers and no timeout of its
+// own: each package's mutants get the time measured for it.
 func TestMutantsDefaultsAreTheDocumentedOnes(t *testing.T) {
 	t.Parallel()
 	told, err := mutantsAsked(mustCall(t, "mutants", nil))
-	workers := countHeld(t, "default-workers")
-	timeout := secondsHeld(t, "default-timeout-seconds")
-	if err != nil || told.workers != workers || told.timeout != timeout ||
+	if err != nil || told.workers != defaultWorkers() ||
+		told.timeout != noTime ||
 		told.bench || told.only != "" || told.again != "" ||
 		told.report != "" {
 		t.Errorf("%+v %v", told, err)
@@ -76,15 +75,20 @@ func TestATimeoutOfANanosecondIsOne(t *testing.T) {
 	}
 }
 
-// a timeout the unchanged suite cannot meet leaves its package broken,
-// which shows the verb gave the run the timeout it was told. nothing in
-// the package is run, and that is the error.
+// a timeout the unchanged suite cannot meet is refused before any
+// mutant runs, which shows the verb gave the run the timeout it was
+// told; with none given the run measures one and is not refused.
 func TestMutantsGivesTheTimeoutItWasTold(t *testing.T) {
 	t.Parallel()
-	said, err := mutated(t, "--timeout", "1ns")
-	if err == nil || !strings.Contains(err.Error(), "could not be run") ||
-		!strings.Contains(said, "deadline exceeded; nothing of it was run") {
-		t.Errorf("a timeout nothing meets: %v, said %q", err, said)
+	_, err := mutated(t, "--timeout", "1ns")
+	if err == nil || !strings.Contains(err.Error(), "--timeout is 0.0s") ||
+		!strings.Contains(err.Error(), "use --timeout") {
+		t.Errorf("a timeout nothing meets: %v", err)
+	}
+	said, err := mutated(t)
+	if err != nil && strings.Contains(err.Error(), "--timeout") {
+		t.Errorf("a run with no timeout was refused one: %v\n%s", err,
+			said)
 	}
 }
 

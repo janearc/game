@@ -77,12 +77,12 @@ func TestAStoppedMutantHasNoFate(t *testing.T) {
 	}
 }
 
-// TestAMutantThatRanHasAFate is the anti-test: a mutant that timed out
-// ran, and is recorded outside the score.
+// TestAMutantThatRanHasAFate is the anti-test: a mutant that could not be
+// run (broken) ran, and is recorded outside the score.
 func TestAMutantThatRanHasAFate(t *testing.T) {
 	made, kept := drawnOver(t)
 	made.record(count.First, NewOutcome(kept[count.First].mutant,
-		"timed out", ""), noDuration)
+		"broken", ""), noDuration)
 	if !strings.Contains(whole(made), "no score yet, 1 of 3 run") {
 		t.Errorf("said %q", made.lines())
 	}

@@ -79,14 +79,17 @@ func counting(kept []work, letBy map[string]string) *census {
 }
 
 // fateOf is a mutant's outcome as a score counts it: killed and
-// survived in the score, and everything else outside it. A survivor a
-// reason lets by is outside, as it is equivalent. False when it did not
-// run.
+// survived in the score, and everything else outside it.
+//
+// A mutant that timed out under its package's measured limit counts as
+// killed: the tests noticed, and the report still says it timed out. A
+// survivor a reason lets by is outside, as it is equivalent. False when
+// it did not run.
 func fateOf(outcome Outcome, letBy map[string]string) (sample.Fate, bool) {
 	switch outcome.state {
 	case "stopped":
 		return sample.Outside, false
-	case "killed":
+	case "killed", "timed out":
 		return sample.Killed, true
 	case "survived":
 		if letBy[outcome.mutant.Name()] == "" {

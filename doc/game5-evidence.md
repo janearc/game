@@ -91,6 +91,90 @@ whose stopped is not one of the three, is absent with a `Warning`.
 `Latest` passes over `.mutation.json` files without a warning, and
 `LatestMutation` passes over records.
 
+## a mutant's outcome
+
+`game mutants` files each mutant's outcome the moment it finishes, so a
+run that is stopped or killed has kept every one it finished:
+
+    .game5/testing/results/<import path>/<sum>.mutants/<mutant sum>.json
+
+`<sum>` is the package's test key (see game5-keys.md), made before any
+mutant runs.
+
+the mutant sum is the sha256 of that sum, the mutant's file, its
+function, the text it changed and what it was changed to, and the sha256
+of the whole source of the file it mutates, with the change made in it,
+from the bytes the run read at its start.
+
+two changes of the same text in one function leave two sources, so
+they are two sums, and each is known across runs by its name and which
+of that name it is.
+
+the line is not in it, since it moves whenever anything above it does.
+
+why that names everything that decides the outcome: the test key holds
+the package's sources, what its tests link inside the tree, testdata,
+the versions of the modules it links, flags, build settings and the go
+version, so the same sum is the same tests over the same code.
+
+it does not hold the bytes of a module replaced by a directory outside
+the tree: the key names it by path alone (`(unversioned)`, see
+game5-keys.md).
+
+so the run digests what it copied from beside the tree, every path and
+every file's bytes, and the digest is in the mutant sum. edit `../lib`
+and the sum moves, and nothing is reused.
+
+the tree is keyed before it is copied and keyed again once it is. a
+package whose key moved between the two was keyed from other bytes
+than it was copied from: the run says so and neither files nor reuses
+its outcomes.
+
+every module the run walks is keyed, nested ones too. a package with
+no key has its outcomes written, one line each, to
+`.game5/testing/results/unkeyed/<start>.txt`, and the last line says how
+many and why.
+
+the mutant sum adds which change was made to which file. the run
+mutates the bytes it read once at its start, in copies made once then,
+so an edit made while it runs does not reach a mutant, and the outcome
+is filed under the key of the bytes it ran.
+
+the file holds the outcome's state, the tests that failed on it, the
+mutant's name and file and line, and when.
+
+the rules are a record's, whole or absent and never edited, with one
+exception: under one mutant sum a survived outcome is never replaced
+by a later killed one, the worse stands, as a failure stands over a
+pass.
+
+a broken outcome is replaced by any other state. `killed`, `timed out`
+and `unbuildable` over each other leave the first, and a survivor
+replaces them.
+
+`PutOutcome`, `GetOutcome` and `Outcomes(pkg, sum)` file and read
+them, and `AllOutcomes(pkg)` gives the outcomes of a package under every
+key it has any under. `Latest` and `LatestMutation` pass over the
+folder.
+
+a first outcome is filed by a hard link, as `Put` files a pass, so a
+kill filed by one process cannot land over a survivor filed by another.
+
+a later run reuses a filed killed, timed out, survived or unbuildable
+outcome and does not run that mutant again. a timeout under the
+package's measured limit is a kill: the tests noticed, and it is reused
+until the key moves, as a kill is.
+
+a timeout that load caused stays a kill all the same. the run does not
+tell one from the other, so a package whose machine was busy when it
+was run keeps its timeouts until a key moves or its outcomes are
+filed anew.
+
+a broken outcome depends on load, so it runs again.
+
+a package whose unchanged suite could not be run is filed too, as an
+outcome named `(package)` with the reason, so `game status` can say it.
+
 ## open
 
 `Open(repo)` opens the repository and creates nothing. a repository

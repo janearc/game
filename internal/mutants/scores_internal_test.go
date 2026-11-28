@@ -60,7 +60,7 @@ func TestACensusCountsASurvivorLetByOutside(t *testing.T) {
 // TestACensusOfNothingCountedHasNoScore: a package whose mutants all
 // sat outside the score ran every one, and has no score to give.
 func TestACensusOfNothingCountedHasNoScore(t *testing.T) {
-	scores := tallyOf(nil, "unbuildable", "timed out", "")
+	scores := tallyOf(nil, "unbuildable", "broken", "")
 	a := scores[count.First]
 	if a.Why() != sample.Every ||
 		count.Positive(a.Estimate().Killed+a.Estimate().Survived) {

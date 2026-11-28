@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,10 +29,28 @@ import (
 // mutantArgs is what game mutants is told on its line.
 type mutantArgs struct {
 	only, again, report string
-	workers             int
-	timeout             time.Duration
-	bench               bool
-	sampled             sampleArgs
+	// packages are the directories from the module root the run is
+	// limited to, from --package, as the run's own lines name them.
+	packages []string
+	// newest is --again given with no path: the survivors the store
+	// holds, not a report file's.
+	newest  bool
+	workers int
+	timeout time.Duration
+	bench   bool
+	sampled sampleArgs
+}
+
+// againing is whether the run is to run mutants again: --again, with a
+// path or without one.
+func (told mutantArgs) againing() bool {
+	return told.again != "" || told.newest
+}
+
+// scoring is whether the run files each package's score: a run narrowed
+// by --only or --again has no package's whole score, and a bench none.
+func (told mutantArgs) scoring() bool {
+	return !told.bench && told.only == "" && !told.againing()
 }
 
 // sampleArgs is what game mutants is told of a sample: whether to run
@@ -50,8 +69,12 @@ type sampleArgs struct {
 // not a flag is refused.
 func mutantsAsked(call pzm.Call) (mutantArgs, error) {
 	told := mutantArgs{only: call.Value("only"), again: call.Value("again"),
-		report: call.Value("report"), workers: twoWorkers,
-		timeout: suiteTimeout, bench: call.On("bench")}
+		report: call.Value("report"), workers: defaultWorkers(),
+		bench: call.On("bench")}
+	told.newest = call.Given("again") && told.again == ""
+	if call.Given("package") {
+		told.packages = strings.Split(call.Value("package"), ",")
+	}
 	if word, _, said := verbWord(call.Args()); said {
 		return told, fmt.Errorf(
 			"mutants takes flags and nothing else; %q is not one",
@@ -73,6 +96,12 @@ func mutantsAsked(call pzm.Call) (mutantArgs, error) {
 			return told, fmt.Errorf(
 				"mutants: --timeout wants a duration, not %q",
 				call.Value("timeout"))
+		}
+		if timeout <= noTime {
+			return told, errors.New(
+				"mutants: --timeout wants more than nothing; " +
+					"leave it out to give each package " +
+					"its measured time")
 		}
 		told.timeout = timeout
 	}
@@ -117,14 +146,22 @@ func sampleAsked(call pzm.Call) (sampleArgs, error) {
 	return told, nil
 }
 
-// the defaults a mutation run takes, as picked here: two mutants at
-// once, each given twenty seconds, and the whole run tried again at
-// four times the workers when the bench estimates it.
+// the defaults a mutation run takes, as picked here: as many mutants at
+// once as the processors game may use, less two, each given the time
+// measured for its package, and the whole run tried again at four times
+// the workers when the bench estimates it.
 const (
-	twoWorkers   = 2                // defined here: a laptop's share
-	suiteTimeout = 20 * time.Second // defined here: a suite's slack
-	fourTimes    = 4                // defined here: a second guess
+	twoWorkers   = 2 // defined here: a laptop's share, for a test
+	workerMargin = 2 // defined here: processors left to the machine
+	fourTimes    = 4 // defined here: a second guess
 )
+
+// defaultWorkers is how many mutants run at once with no --workers: the
+// processors game may use (GOMAXPROCS, which the dotfile's limit holds)
+// less workerMargin, and one at the least.
+func defaultWorkers() int {
+	return max(runtime.GOMAXPROCS(count.Nothing)-workerMargin, count.One)
+}
 
 // mutate is game mutants. it runs every suite unchanged first, then each
 // mutant against its package's tests, and can be interrupted. it writes the
@@ -167,9 +204,15 @@ func mutate(here repo.Repo, cfg config.Config, told mutantArgs,
 	record := held.counting(written.recordOn(out))
 	asked := opts.Settling(tell.settle).Deciding(decidedOn(out)).
 		Blaming(here.Runner())
-	pending := filingFor(here, cfg, told)
+	pending := keyedFor(here, cfg, told)
+	keep, asked, err := keepingOutcomes(pending, told, asked, os.Stderr)
+	if err != nil {
+		held.after(err)
+		return err
+	}
+	defer func() { result = errors.Join(result, keep.finish(out)) }()
 	found, err := mutants.Run(ctx, here.Dir(), asked.Recording(record))
-	if found != nil && pending != nil {
+	if found != nil && pending != nil && told.scoring() {
 		pending.file(found.Scores(), time.Now(), os.Stderr)
 	}
 	stopped := errors.Is(err, context.Canceled)
@@ -183,12 +226,12 @@ func mutate(here repo.Repo, cfg config.Config, told mutantArgs,
 	return tell.verdict(*found, stopped)
 }
 
-// filingFor is what the run files its scores by, keyed now, before any
-// mutant runs; nil when it files nothing. a bench runs no mutant, and a
-// run narrowed by --only or --again has no package's whole score.
-func filingFor(here repo.Repo, cfg config.Config,
+// keyedFor is what the run files its outcomes and scores by, keyed now,
+// before any mutant runs; nil when it files nothing. a bench runs no
+// mutant.
+func keyedFor(here repo.Repo, cfg config.Config,
 	told mutantArgs) *mutationFiling {
-	if told.bench || told.only != "" || told.again != "" {
+	if told.bench {
 		return nil
 	}
 	return beforeMutants(here.Dir(), cfg, run, os.Stderr)
@@ -206,10 +249,17 @@ func askedFor(told mutantArgs) (mutants.Options, error) {
 	if err != nil {
 		return opts, err
 	}
+	opts = opts.InPackages(told.packages)
 	if told.bench && told.report != "" {
 		return opts, errors.New(
 			"--bench runs no mutants, so there is nothing for " +
 				"--report to write",
+		)
+	}
+	if told.bench && told.newest {
+		return opts, errors.New(
+			"--bench runs no mutants, so there are none for " +
+				"--again to run again",
 		)
 	}
 	if told.bench {
@@ -231,7 +281,7 @@ func sampleRefused(told mutantArgs) error {
 			"shape a sample; add --sample to run one")
 	case !asked.sample:
 		return nil
-	case told.again != "":
+	case told.againing():
 		return errors.New("--sample draws the mutants to run and " +
 			"--again names them; run --again alone on the " +
 			"report's survivors")
@@ -326,11 +376,24 @@ func writeAndTell(out io.Writer, found mutants.Report, path string,
 	return tellMutants(out, found, stopped)
 }
 
-// reportText is the report as the file holds it, one mutant a line.
+// noMutants is the report's one line when nothing ran and nothing was
+// broken, so that a report is never empty.
+const noMutants = "no mutants ran"
+
+// reportText is the report as the file holds it, one mutant a line,
+// after a line for each package that could not be run.
 // the report of a stopped run says so on a line of its own before the
 // mutants. it says how many were not reached and of how many.
 func reportText(found mutants.Report, stopped bool) string {
-	text := strings.Join(found.Lines(), "\n") + "\n"
+	var lines []string
+	for _, one := range found.Broken() {
+		lines = append(lines, fmt.Sprintf("%-10s %s", "broken", one))
+	}
+	lines = append(lines, found.Lines()...)
+	if count.None(len(lines)) {
+		lines = []string{noMutants}
+	}
+	text := strings.Join(lines, "\n") + "\n"
 	if sampled := found.Sample(); count.Positive(len(sampled)) {
 		text = strings.Join(sampled, "\n") + "\n" + text
 	}
@@ -383,7 +446,7 @@ func mutantOptions(
 	if !count.Positive(workers) {
 		return opts, errors.New("--workers wants one or more")
 	}
-	if timeout <= noTime {
+	if timeout < noTime {
 		return opts, errors.New("--timeout wants more than nothing")
 	}
 	if only != "" {
@@ -558,12 +621,12 @@ func tellMutants(
 	ran := len(outcomes) - counts["stopped"]
 	fmt.Fprintf(
 		out,
-		"mutants: %d run; killed %d, survived %d, timed out %d, "+
+		"mutants: %d run; killed %d (%d by timeout), survived %d, "+
 			"equivalent %d, would not build %d\n",
 		ran,
-		counts["killed"],
-		counts["survived"],
+		counts["killed"]+counts["timed out"],
 		counts["timed out"],
+		counts["survived"],
 		counts["equivalent"],
 		counts["unbuildable"],
 	)
@@ -601,14 +664,6 @@ func mutantsVerdict(broken, stale int, counts map[string]int,
 			survivors,
 		))
 	}
-	if late := counts["timed out"]; count.Positive(late) {
-		reasons = append(reasons, fmt.Sprintf(
-			"%d timed out, so nothing is known of them: run "+
-				"--again on the report with fewer workers or "+
-				"a longer --timeout",
-			late,
-		))
-	}
 	if count.Positive(stale) {
 		reasons = append(reasons, fmt.Sprintf(
 			"%d stale lines in .mutants", stale))
@@ -644,8 +699,8 @@ func dearestFirst(one, other mutants.Suite) int {
 
 // runningLine is the report's first line while its run goes on. The
 // whole report replaces it when the run settles. ParseAgain reads only
-// survived and timed out lines, so --again can take a report a run left
-// when it was killed.
+// survived lines, so --again can take a report a run left when it was
+// killed.
 const runningLine = "running: each mutant is written here as it " +
 	"finishes; the whole report replaces this when the run ends"
 

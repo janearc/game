@@ -407,7 +407,13 @@ do).
     game mutants --workers 12
 
 changes the source one small thing at a time and runs the tests against
-each change. the result of your mutants run will be in `.mutants`.
+each change. with no flag it sizes its workers from the machine, so
+`--workers` is only for when you want another number.
+
+each outcome is filed in `.game5/testing/results` as it finishes, and
+the run's last line says where. run `game mutants` again after a stop and
+it reuses what is filed. `.mutants` is the other file: it is where you
+say which changes make no difference.
 
 ## 7. a release
 

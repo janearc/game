@@ -678,8 +678,9 @@ func TestAMutantWhoseFileCannotBeChangedIsBroken(t *testing.T) {
 	}
 }
 
-// the bounds are the documented ones: an unchanged suite has five times
-// a mutant's timeout to go test, and a run kills go test at twice what it
+// the bounds are the documented ones: an unchanged suite has no limit
+// at all (go test is given -timeout 0, not its own ten minutes), a
+// mutant has the timeout given, and a run kills go test at twice what it
 // was given.
 func TestTheBoundsAreTheDocumentedOnes(t *testing.T) {
 	stub := stubGo(t)
@@ -701,17 +702,30 @@ func TestTheBoundsAreTheDocumentedOnes(t *testing.T) {
 		t.Errorf("a suite within its bound: %v", broken)
 	}
 	suite, mutant := stub.ran(t, count.One), stub.ran(t, count.Next(count.One))
-	if !strings.Contains(suite, " -timeout 1s ") ||
+	if !strings.Contains(suite, " -timeout 0 ") ||
 		!strings.Contains(mutant, " -timeout 200ms ") {
-		t.Errorf("the suite has five times a mutant's timeout:\n%s\n%s", suite, mutant)
+		t.Errorf("the suite has no limit at all, a mutant its timeout:\n%s\n%s", suite, mutant)
 	}
+}
+
+// the anti-test: with no timeout given, a suite that takes far longer
+// than the old rule allowed (five times the timeout of a mutant) is not
+// broken, and its mutants run, each with the time measured for it.
+func TestASlowSuiteStillRunsItsMutantsWithNoTimeoutGiven(t *testing.T) {
+	root := withATest(t, "many.go", manyFunctions(count.One))
 	slow := stubGo(t)
 	slow.pause(t, count.One, "2.3")
-	report = runWith(t, root, askFor(count.One, timeout), files)
-	broken = report.Broken()
-	made := report.Outcomes()
-	if len(broken) != count.One || count.Positive(len(made)) {
-		t.Errorf("a suite past twice its bound: %v %v", broken, countsOf(report))
+	files, _ := disk(t)
+	report := runWith(t, root, askFor(count.One, 0), files)
+	if broken := report.Broken(); count.Positive(len(broken)) {
+		t.Errorf("a slow suite was broken: %v", broken)
+	}
+	if len(report.Outcomes()) == 0 {
+		t.Error("the mutants of a slow suite did not run")
+	}
+	if mutant := slow.ran(t, count.Next(count.One)); !strings.Contains(mutant,
+		" -timeout 10s ") {
+		t.Errorf("a mutant was not given its measured time:\n%s", mutant)
 	}
 }
 

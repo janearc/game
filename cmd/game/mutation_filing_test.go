@@ -142,14 +142,22 @@ func TestDirImportPath(t *testing.T) {
 	}
 }
 
-// a bench, and a run narrowed by --only or --again, file nothing.
-func TestANarrowedRunFilesNothing(t *testing.T) {
+// a bench, and a run narrowed by --only or --again, file no score; a
+// bench keys nothing, the others key for their outcomes.
+func TestANarrowedRunFilesNoScore(t *testing.T) {
 	t.Parallel()
 	for _, told := range []mutantArgs{{bench: true}, {only: "F"},
-		{again: "r.txt"}} {
-		if filingFor(repoAt(t.TempDir()), blankConfig(), told) != nil {
-			t.Errorf("%+v files", told)
+		{again: "r.txt"}, {newest: true}} {
+		if told.scoring() {
+			t.Errorf("%+v files a score", told)
 		}
+	}
+	if !(mutantArgs{}).scoring() {
+		t.Error("a whole run files no score")
+	}
+	if keyedFor(repoAt(t.TempDir()), blankConfig(),
+		mutantArgs{bench: true}) != nil {
+		t.Error("a bench was keyed")
 	}
 }
 
@@ -181,8 +189,12 @@ func TestAntiAnOnlyRunFilesNoScore(t *testing.T) {
 	argsMutate(t, repoAt(tiny), []string{"--sample", "--seed", "7",
 		"--within", "100", "--workers", "1", "--only", "Abs"},
 		&bytes.Buffer{})
-	if _, err := os.Stat(filepath.Join(tiny, config.Game5)); err == nil {
-		t.Error("a run narrowed by --only filed")
+	made, err := testKeys(tiny, config.Config{}, run, false)
+	if err != nil || len(made) != count.One {
+		t.Fatalf("keys %v: %v", made, err)
+	}
+	if _, ok := mutationFor(t, tiny, made[count.First]); ok {
+		t.Error("a run narrowed by --only filed a score")
 	}
 }
 
