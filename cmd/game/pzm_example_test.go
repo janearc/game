@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/janearc/puzzlemouth/pzm"
 )
 
 func runPzmExample(args ...string) {
@@ -23,7 +25,11 @@ func runPzmExample(args ...string) {
 
 func TestGameToolExamples(t *testing.T) {
 	invocation := pzmInvocation{dir: t.TempDir(), whose: t.TempDir(), home: t.TempDir()}
-	if err := gameTool(invocation).Examples(os.DirFS(".")); err != nil {
+	source := os.DirFS(".")
+	if err := pzm.CheckParserImports(source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gameTool(invocation).Markdown(source); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -32,6 +38,18 @@ func Example_gameTool_check() {
 	runPzmExample("check", "--dry-run")
 	// Output:
 	// would run game check
+}
+
+func Example_gameTool_observe() {
+	runPzmExample("observe", "--dry-run")
+	// Output:
+	// would run game observe
+}
+
+func Example_gameTool_train() {
+	runPzmExample("train", "--dry-run")
+	// Output:
+	// would run game train
 }
 
 func Example_gameTool_mutants() {

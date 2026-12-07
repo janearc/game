@@ -150,7 +150,7 @@ func TestReleasePushUsesTheDefaultDist(t *testing.T) {
 	cfg := defaultedConfig(t, onlyFirst(roads), dists, "", dists[atSecond])
 	t.Setenv("GAME_DIST", "")
 	driven, _ := consoleFor(false, "")
-	err := releasePrepare(one, cfg, "v1", false, driven, testCommit,
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, driven, testCommit,
 		testBuilt)
 	if err != nil {
 		t.Fatal(err)

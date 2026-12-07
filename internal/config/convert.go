@@ -414,6 +414,7 @@ var compared = []struct {
 	{"rapidChecks", func(c Config) any { return c.rapidChecks }},
 	{"gomaxprocs", func(c Config) any { return c.gomaxprocs }},
 	{"timeout", func(c Config) any { return c.timeout }},
+	{"lanes", func(c Config) any { return c.lanes }},
 	{"floor", func(c Config) any { return c.floor.percent }},
 	{"own", func(c Config) any { return c.own.percent }},
 	{"coverAllow", func(c Config) any { return c.coverAllow }},

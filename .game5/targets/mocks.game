@@ -10,3 +10,5 @@ mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -source cmd/game/github.go -de
 mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/keys/lister_mock_test.go -package keys_test github.com/janearc/game/internal/keys Lister
 mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/signature/runner_mock_test.go -package signature_test github.com/janearc/game/internal/repo Runner
 mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -destination internal/reach/runner_mock_test.go -package reach_test github.com/janearc/game/internal/reach Runner
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -source internal/repo/runner.go -destination internal/fingerprint/runner_mock_test.go -package fingerprint_test
+mocks . :: go run go.uber.org/mock/mockgen@v0.6.0 -source internal/fingerprint/take.go -destination internal/fingerprint/tests_mock_test.go -package fingerprint_test

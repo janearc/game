@@ -6,3 +6,6 @@ bin/
 /game
 # `go build` run inside cmd/game writes the binary here
 /cmd/game/game
+# game release files its fingerprint here; it is a record of a release and
+# must not make the tree the next release is cut from dirty
+/.game5/metrics/fingerprint-*.txt

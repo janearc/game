@@ -89,10 +89,10 @@ func TestASLRRefusesUnknownFlagsBeforeRunningTools(t *testing.T) {
 func TestASLRBinStopsAtInspectionFailure(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	writeMach(t, dir, "bin/sample")
+	swappedFatFixture(t, dir)
 	failure := errors.New("header refused")
 	commands := runs(t, ranStep{dir: dir, name: otool,
-		args: []string{"-hv", "bin/sample"}, err: failure})
+		args: []string{"-arch", "all", "-hv", "bin/sample"}, err: failure})
 	if err := aslrBin(dir, commands, io.Discard, filepath.Rel); !errors.Is(err, failure) {
 		t.Fatalf("inspection failure lost: %v", err)
 	}

@@ -10,7 +10,7 @@ endif
 " marks one red first. everything below that knows the word wins.
 syn match gameUnknown "^\s*\S\+"
 
-syn match gameKey "^\(author\|words\|name\|exclude\|omit\|sweep\|lint\|target\|run\|needs\|wants\|set\|stack\|include\|patches\|license\|rapid\|cover\|game\|gpu\|var\|hook\|gomaxprocs\|timeout\)\>"
+syn match gameKey "^\(author\|words\|name\|exclude\|omit\|sweep\|lint\|target\|run\|needs\|wants\|set\|stack\|include\|patches\|license\|rapid\|cover\|game\|gpu\|var\|hook\|gomaxprocs\|timeout\|lane\)\>"
 syn match gameProject "^project\>" nextgroup=gameProjectName skipwhite
 syn match gameProjectName "\S\+" contained
 syn match gameBlockKey "^\s\+\(road\|set\)\>"

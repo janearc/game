@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,19 +26,6 @@ func TestRanAsIsWhatTheCommandFound(t *testing.T) {
 	}
 	if got := ranAs(exitFailed, errNoStart); !errors.Is(got, errNoStart) {
 		t.Errorf("a command that could not start found %v", got)
-	}
-}
-
-// a word with no dash is no flag, even one named as a flag is: the word
-// after it is not taken for its value.
-func TestAWordWithNoDashTakesNoValue(t *testing.T) {
-	t.Parallel()
-	if takesNext("run") || takesNext("count") {
-		t.Error("a word with no dash was taken for a flag")
-	}
-	got := testPackages([]string{"run", "./kept"}, "")
-	if !slices.Equal(got, []string{"./kept"}) {
-		t.Errorf("packages after a bare word: %q", got)
 	}
 }
 

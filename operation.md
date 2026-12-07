@@ -216,20 +216,64 @@ test` builds with as many compilers as there are cores, and a mutation run
 does that again for every mutant. two at once is how a laptop runs out of
 memory, so game takes turns.
 
-there are three queues, each with one lane open:
+game has five queues of its own. each keeps one lane open, and opens
+more only when the machine has room, as the section after this says:
+up to three for mutants, tests and render, and never more than one for
+training and gpu.
 
 - `game mutants`, and `game mutants --bench`, wait for the mutants lane.
 - `game check`, `game test`, the check inside `game release` and `game
   verify`, and `game lint` and `game sweep` in a Go module, wait for
   the tests lane. a module game does not manage, with no `.game` and no
   block in your config, waits all the same.
+- the render lane is for CPU render work, through `game lane render`.
+- the training lane holds one training job at a time.
 - the gpu lane is for what drives the GPU. it never opens a second lane:
   one job saturates the GPU, so the machine's room says nothing of it.
+
+a `lane` line in your game config adds a queue of your own, or changes
+the most lanes one of game's opens:
+
+    lane operator 2
+    lane render 1
+
+a name is lowercase letters, digits and hyphens, 32 at most, and does
+not start with a hyphen; the number, if the line has one, is 1, 2 or 3.
+anything else is refused by line, and so is a name said twice.
+
+a queue opens three lanes at most, so `lane operator 4` is refused by
+line, and the refusal says three is the most.
+
+the number is the most the queue opens; it keeps one lane open, and a
+`least` file in its folder keeps more. a `most` file can still lower it.
+
+a line that names one of game's five gives it that most: `lane gpu 2`
+lets the gpu queue open a second lane. one with no number leaves it as
+it was. a new queue with no number has three at most, as mutants has.
+
+the lines also set the order lanes are taken in: your own queues first,
+in the order your lines say them, then mutants, tests, render, training,
+gpu. a line naming one of game's five does not move it.
+
+the lines are yours: a `.game` that says one is refused, since every
+game on the machine shares the lanes. with no lines the queues are the
+five, as they always were.
+
+two games with different configs share a queue's folder, but each holds
+it to its own config's most and order, so say your lanes the same, in
+the same order, in every config that takes them.
 
 a `.game` names the packages that drive the GPU, a pattern a line:
 `gpu ./gpu/...`. a check or a `game test` whose packages, or
 what they and their tests import, take in one of them waits for the gpu
 lane after the tests lane, and holds both to its end.
+
+For a package-only invocation such as `game test -- ./plain` or
+`game test -- all`, Go resolves the package patterns and their imports.
+When the project declares GPU packages, forwarding Go options or named
+source files takes the GPU lane conservatively. For example,
+`game test -- ./plain -run TestOne` can wait for GPU capacity even if
+the selected test only uses the CPU.
 
 go list says what a run's packages import. a run it cannot answer for
 takes the gpu lane, and says why: a wrong guess costs a wait. a project
@@ -250,6 +294,9 @@ queue, held until it ends: `game lane gpu -- ./bin/firang draws`. while
 it waits it is told who has the lane, as a waiting check is. its output
 and its exit code are the command's.
 
+the queue is one of game's five or one a `lane` line names; any other
+is refused, with the list.
+
 `game lanes` names such a run by its command and folder, and its next
 run is told how long the last one took.
 
@@ -263,9 +310,18 @@ a mark left in an old shell is passed over while its lane is free; if
 another run holds that lane by then, a game started there runs beside
 it. start games from a shell a lane did not start.
 
-lanes are taken in one order, mutants, tests, gpu, so no two runs each
-hold one and wait for the other. a game inside a lane refuses to take a
-lane that comes before it.
+lanes are taken in one order, the order `game lanes` shows them, so no
+two runs each hold one and wait for the other: your own queues, in the
+order your lines say them, then mutants, tests, render, training, gpu.
+a game inside a lane refuses to take a lane that comes before it.
+
+a queue of your own comes first because it is the outer one: what runs
+in it may take game's lanes, and they come after it.
+
+a game inside a lane knows only the lanes its own config names. one
+started with another `GAME_HOME`, or another config, does not see your
+queues: it will not refuse to take one of them out of order, and cannot
+take one it does not know. keep a lane's command under the same config.
 
 `game lane gpu -- game check` is refused, as the check would take the
 tests lane after the gpu lane. run the gpu work inside the test run
@@ -276,8 +332,17 @@ it is, and about when the waiting run starts. it is told again when a run
 ahead of it ends, every five minutes between, and once more when its lane
 opens. nothing polls for a lane: the system wakes it.
 
-`game lanes` shows every queue, from any folder. when your config has a
-`gomaxprocs N` line it ends with `gomaxprocs: N, from your game config`.
+`game lanes` shows every queue, from any folder: those your config knows,
+then any queue whose folder is in the cache and which your config does
+not name, said first as `operator: known only from the cache, not your
+game config`.
+
+its runs show all the same, held to the queue's own most, which may not
+be the most another config holds it to. such a queue is only read: what
+a dead run left in it is left there.
+
+when your config has a `gomaxprocs N` line, `game lanes` ends with
+`gomaxprocs: N, from your game config`.
 
 lanes bound how many runs share the machine. `gomaxprocs` bounds how many
 processors each run's go and test binaries use, so a loaded machine can
@@ -318,11 +383,29 @@ numbers. it measures again when it is next told where it stands.
 
 a queue opens at most three lanes. a run waiting behind another never
 measures. a run at the head waits on the first lane, so it is woken when
-that run ends; a second or third lane is found free only by measuring.
+that run ends; a lane after the first few the queue keeps open is found
+only by measuring.
+
+a lane that comes free while a run measures is never left idle. the run
+takes it at the next look, within five seconds, and gives up the measure.
+a measure is for another lane, not a reason to leave one empty.
 
 a file named `most` in a queue's folder lowers its most: `1` keeps the
 queue to one lane, `2` to two. it never raises it: a number above three
 is three, and anything that is not a count is passed over.
+
+a file named `least` in a queue's folder keeps that many lanes open
+without measuring: `2` means the run at the head takes either of the first
+two lanes the moment one is free, and `3` any of three. it looks at the
+other lanes about once a second while it waits.
+
+measuring still decides the lanes above `least`, and `most` caps all of
+it: a `least` above `most` is `most`. a missing file is one lane. a file
+that cannot be read, or says anything but 1, 2 or 3, is passed over, and
+the run says so on stderr, once.
+
+`game lanes` shows it, as `tests: 2 lanes, 0 running, 4 waiting, at least
+2, at most 3`.
 
 a mutation run names its own folder in its ticket: the copies of the
 tree, its home and its build cache. when it dies without leaving, the run

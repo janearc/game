@@ -114,7 +114,7 @@ func (every *census) scores() []Score {
 			exact := float64(in.killed) / float64(counted) * hundred
 			made.Score, made.Low, made.High = exact, exact, exact
 		}
-		out = append(out, Score{dir: in.dir, made: made, why: why})
+		out = append(out, NewScore(in.dir, made, why, false))
 	}
 	return out
 }
@@ -126,8 +126,7 @@ const hundred = 100
 func (made *sampling) scores() []Score {
 	var out []Score
 	for _, in := range made.packages {
-		out = append(out, Score{dir: in.dir, made: in.draw.Estimate(),
-			why: made.reasonOf(in), sampled: true})
+		out = append(out, NewScore(in.dir, in.draw.Estimate(), made.reasonOf(in), true))
 	}
 	return out
 }

@@ -67,7 +67,7 @@ func parsedCallTo(verbName string, args []string,
 		return got, fmt.Errorf("no verb %s", verbName)
 	}
 	var out, errs bytes.Buffer
-	words := normalizePzmArgs(append([]string{verbName}, args...))
+	words := append([]string{verbName}, args...)
 	if code := tool.RunWith(words, strings.NewReader(""),
 		io.MultiWriter(&out, to), &errs); code != exitOK {
 		said := strings.TrimSpace(errs.String())

@@ -72,7 +72,7 @@ func TestADigestThatFailedMakesEveryPackageMoved(t *testing.T) {
 	key := keys.Key{Package: "pkg", Sum: "ab"}
 	keep, said, _ := testKeeping(t, map[string]keys.Key{"pkg": key}, nil)
 	mutant := outcomeOfMutant("pkg", "killed").Mutant()
-	if err := keep.store.PutOutcome(evidence.Outcome{Package: "pkg",
+	if _, err := keep.store.FileOutcome(evidence.Outcome{Package: "pkg",
 		Sum: "ab", Mutant: keep.sumOf(mutant, key), Name: mutant.Name(),
 		State: "killed"}); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestALaterKillOfOneOfTwoSameTextMutantsKeepsTheOthersSurvival(
 			State: "killed", When: later},
 	} {
 		made.Package = "pkg"
-		if err := keep.store.PutOutcome(made); err != nil {
+		if _, err := keep.store.FileOutcome(made); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -20,7 +20,7 @@ import (
 // names, without building anything. NAME... limits it to those members.
 func patchVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	words, from := call.Args(), valueOr(call, "from", "dist")
-	dry, out := call.On("dry"), call.Out()
+	dry, out := call.On("check-applicability") || call.On("dry"), call.Out()
 	if err := needStack(cfg); err != nil {
 		return err
 	}

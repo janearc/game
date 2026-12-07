@@ -14,8 +14,9 @@ import (
 
 // queueWithPriority makes all new waiters use the same machine policy when
 // one is configured. With no policy, ordinary work uses the existing queue.
-func queueWithPriority(kind, dir string, required bool) (lanes.Queue, func(), error) {
-	queue := queueFor(kind, dir)
+func queueWithPriority(known laneSet, kind, dir string,
+	required bool) (lanes.Queue, func(), error) {
+	queue := known.queueFor(kind, dir)
 	path, err := priority.PolicyPath()
 	if err != nil {
 		return optionalPriority(queue, required, err)
@@ -45,7 +46,8 @@ func optionalPriority(queue lanes.Queue, required bool, err error) (lanes.Queue,
 
 // inPriorityLane asks for a per-request signature before joining the queue.
 // The running command cannot reuse its approval for another admission.
-func inPriorityLane(dir, kind string, command []string) error {
+func inPriorityLane(dir string, known laneSet, kind string,
+	command []string) error {
 	// Keep the signed argument boundaries fixed until the child is started.
 	command = slices.Clone(command)
 	ctx := context.Background()
@@ -53,7 +55,7 @@ func inPriorityLane(dir, kind string, command []string) error {
 	if err != nil {
 		return err
 	}
-	queue, cleanQueue, err := queueWithPriority(kind, queueDir, true)
+	queue, cleanQueue, err := queueWithPriority(known, kind, queueDir, true)
 	if err != nil {
 		return err
 	}
@@ -61,7 +63,7 @@ func inPriorityLane(dir, kind string, command []string) error {
 	if inherited(queue, kind) {
 		return errors.New("priority is unnecessary inside a held lane")
 	}
-	if later := heldAfter(kind); later != "" {
+	if later := known.heldAfter(kind); later != "" {
 		return fmt.Errorf(outOfOrder, later, kind, kind, later)
 	}
 	approver, err := priorityApproverForMachine()

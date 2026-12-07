@@ -16,7 +16,7 @@ func explainRejectedPush(err error, said, branch string) error {
 		"or missing road history. Run game pull preview, then use the "+
 		"printed game pull merge --expect <road-commit> "+
 		"--expect-head <local-commit>. Choose the same road if prompted; "+
-		"add --sign to sign the merge.", err)
+		"add --sign to sign the merge", err)
 }
 
 // nonFastForwardPush reads only Git's tab-separated result for the branch

@@ -113,7 +113,7 @@ func TestReleaseChecksEachInTurn(t *testing.T) {
 		stepTo(t, ran, "test-more"))
 	work := cleaned(t, "root", map[string]string{"go.mod": "module x\n"})
 	stand := &asked{}
-	if err := releaseChecks(work, cfg, false, stand.run,
+	if err := releaseChecks(work, cfg, releaseCheckAsk{}, stand.run,
 		&bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -124,16 +124,16 @@ func TestReleaseChecksEachInTurn(t *testing.T) {
 	}
 	bare := cleaned(t, "bare", nil)
 	stand = &asked{}
-	if err := releaseChecks(bare, blankConfig(), false, stand.run,
+	if err := releaseChecks(bare, blankConfig(), releaseCheckAsk{}, stand.run,
 		&bytes.Buffer{}); err != nil || stand.said != nil {
 		t.Errorf("no module: %v, asked %q", err, stand.said)
 	}
 	stand = &asked{fail: "go vet"}
-	if err := releaseChecks(work, cfg, false, stand.run,
+	if err := releaseChecks(work, cfg, releaseCheckAsk{}, stand.run,
 		&bytes.Buffer{}); err == nil {
 		t.Error("a check that failed was passed")
 	}
-	if err := releaseChecks(bare, failingTest(t), false, (&asked{}).run,
+	if err := releaseChecks(bare, failingTest(t), releaseCheckAsk{}, (&asked{}).run,
 		&bytes.Buffer{}); err == nil {
 		t.Error("a test target that failed was passed")
 	}
@@ -148,7 +148,7 @@ func TestReleaseChecksRefuseWhatIsMissingOrFound(t *testing.T) {
 	}
 	needs := gamed(t, "needs A_URL where a lives")
 	var out bytes.Buffer
-	err := releaseChecks(cleaned(t, "root", nil), needs, true,
+	err := releaseChecks(cleaned(t, "root", nil), needs, releaseCheckAsk{mean: true},
 		(&asked{}).run, &out)
 	if err == nil || !strings.HasPrefix(err.Error(),
 		"refused: set the needed settings") ||
@@ -158,31 +158,31 @@ func TestReleaseChecksRefuseWhatIsMissingOrFound(t *testing.T) {
 	dir, cfg := linted(t)
 	work := repoAt(dir)
 	out.Reset()
-	err = releaseChecks(work, cfg, false, (&asked{}).run, &out)
+	err = releaseChecks(work, cfg, releaseCheckAsk{}, (&asked{}).run, &out)
 	found := int(held(t, "linted-wide-lines"))
 	if err == nil || !strings.HasPrefix(err.Error(),
 		"refused: the lint found 3;") ||
 		strings.Count(out.String(), "a.go:") != found {
 		t.Errorf("lint found: %v, said %q", err, out.String())
 	}
-	if err := releaseChecks(work, cfg, true, (&asked{}).run,
+	if err := releaseChecks(work, cfg, releaseCheckAsk{mean: true}, (&asked{}).run,
 		&bytes.Buffer{}); err != nil {
 		t.Errorf("lint found, meant: %v", err)
 	}
 	one := gamed(t, "lint width 50")
-	err = releaseChecks(work, one, false, (&asked{}).run, &bytes.Buffer{})
+	err = releaseChecks(work, one, releaseCheckAsk{}, (&asked{}).run, &bytes.Buffer{})
 	if err == nil || !strings.HasPrefix(err.Error(),
 		"refused: the lint found 1;") {
 		t.Errorf("one found: %v", err)
 	}
 	bad := gamed(t, "lint width wide")
-	if err := releaseChecks(work, bad, true, (&asked{}).run,
+	if err := releaseChecks(work, bad, releaseCheckAsk{mean: true}, (&asked{}).run,
 		&bytes.Buffer{}); err == nil {
 		t.Error("lint rules it cannot read were passed")
 	}
 	missing := filepath.Join(cleaned(t, "x", nil).Dir(), "nowhere")
 	gone := repoAt(missing)
-	if err := releaseChecks(gone, cfg, true, (&asked{}).run,
+	if err := releaseChecks(gone, cfg, releaseCheckAsk{mean: true}, (&asked{}).run,
 		&bytes.Buffer{}); err == nil {
 		t.Error("a tree it cannot lint was passed")
 	}

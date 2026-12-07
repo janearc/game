@@ -21,14 +21,15 @@ type spoken struct {
 // the line has, unless it holds none: a value read as words later must
 // still be the words pzm counted.
 func (said *spoken) SetLine(from pzm.Line) error {
-	joined := strings.Join(from.Words, " ")
+	raw := from.Words()
+	joined := strings.Join(raw, " ")
 	value := unquoted(joined)
-	words, had := len(strings.Fields(value)), len(from.Words)
+	words, had := len(strings.Fields(value)), len(raw)
 	if words != had && words != 0 {
 		return fmt.Errorf("the quotes around %q change how many words "+
 			"it has, from %d to %d", joined, had, words)
 	}
-	*said = spoken{Value: value, Tail: from.Tail, At: from.At}
+	*said = spoken{Value: value, Tail: from.Tail(), At: from.At()}
 	return nil
 }
 
@@ -63,6 +64,7 @@ type file struct {
 	Hook       []spoken  `config:"hook,1,tail" help:"a command run after a verb has succeeded: the verb, then its command"`
 	Gomaxprocs spoken    `config:"gomaxprocs,1" help:"the most processors what game starts may use, in the builder's config"`
 	Timeout    spoken    `config:"timeout,1" help:"how long the project's tests may take, a go duration: go test is given it as -timeout"`
+	Lane       []spoken  `config:"lane,1-2" help:"a lane of the machine: its name, and the most lanes its queue opens if it says, in the builder's config"`
 	Project    []project `config:"project,1-2" help:"a project's block in the builder's config"`
 }
 

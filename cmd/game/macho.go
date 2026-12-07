@@ -1,7 +1,7 @@
 package main
 
-// game aslr reads a Mach-O header back with otool -hv. This is the part
-// of that reading that is not about any one verb.
+// otool reports every slice of the universal container variants that
+// debug/macho cannot open. These helpers read its verbose Mach headers.
 
 import "strings"
 

@@ -1,0 +1,1 @@
+mocks-training . :: go run go.uber.org/mock/mockgen@v0.6.0 -source cmd/game/train.go -destination cmd/game/train_mock_test.go -package main

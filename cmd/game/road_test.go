@@ -110,7 +110,7 @@ func TestABuildWhileStuckNeedsItsRoad(t *testing.T) {
 	}
 	gone := filepath.Join(t.TempDir(), "moved-away.git")
 	cfg := cfgFor(t, "ada", gone, "")
-	err := syncBuild(one, cfg, io.Discard)
+	_, err := syncBuild(one, cfg, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), gone) {
 		t.Fatalf("a stuck build with a missing road: %v", err)
 	}

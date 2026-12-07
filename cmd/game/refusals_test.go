@@ -139,7 +139,7 @@ func (gate prepareGate) check(t *testing.T) {
 	}
 	cfg := cfgWith(t, "ada", spec.road, spec.dist, spec.game...)
 	commit, at := stampOf(gate.dev)
-	err := releasePrepare(one, cfg, "v1", false, io.Discard, commit, at)
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard, commit, at)
 	if !refused(err, gate.want) {
 		t.Errorf("%v, want %q", err, gate.want)
 	}
@@ -188,7 +188,7 @@ func (gate pushGate) check(t *testing.T) {
 	one, _, road, dist := stickyFixture(t)
 	cfg := cfgFor(t, "ada", road, dist)
 	if gate.prepare {
-		if err := releasePrepare(one, cfg, "v1", false,
+		if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{},
 			io.Discard, testCommit, testBuilt); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +234,7 @@ func TestAReleaseSaysWhatItPreparedAndSent(t *testing.T) {
 	one, _, road, dist := stickyFixture(t)
 	cfg := cfgFor(t, "ada", road, dist)
 	var said bytes.Buffer
-	if err := releasePrepare(one, cfg, "v1", false, &said,
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, &said,
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}

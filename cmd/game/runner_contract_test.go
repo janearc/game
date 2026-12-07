@@ -60,8 +60,9 @@ func runs(t *testing.T, steps ...ranStep) runner {
 func TestPIEInspectionUsesTheRequestedBinary(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	swappedFatFixture(t, dir)
 	commands := runs(t, ranStep{dir: dir, name: otool,
-		args: []string{"-hv", "bin/sample"}, out: pieHeader})
+		args: []string{"-arch", "all", "-hv", "bin/sample"}, out: pieHeader})
 	var out bytes.Buffer
 	if err := checkPIE(commands, dir, "bin/sample", &out); err != nil {
 		t.Fatal(err)
@@ -74,9 +75,10 @@ func TestPIEInspectionUsesTheRequestedBinary(t *testing.T) {
 func TestPIEInspectionPropagatesToolFailureWithoutSuccess(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	swappedFatFixture(t, dir)
 	failure := errors.New("header inspection refused")
 	commands := runs(t, ranStep{dir: dir, name: otool,
-		args: []string{"-hv", "bin/sample"}, err: failure})
+		args: []string{"-arch", "all", "-hv", "bin/sample"}, err: failure})
 	var out bytes.Buffer
 	err := checkPIE(commands, dir, "bin/sample", &out)
 	if !errors.Is(err, failure) || out.Len() != count.Nothing {
@@ -87,8 +89,9 @@ func TestPIEInspectionPropagatesToolFailureWithoutSuccess(t *testing.T) {
 func TestPIEInspectionRejectsMalformedToolOutput(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	swappedFatFixture(t, dir)
 	commands := runs(t, ranStep{dir: dir, name: otool,
-		args: []string{"-hv", "bin/sample"}, out: "not a header"})
+		args: []string{"-arch", "all", "-hv", "bin/sample"}, out: "not a header"})
 	var out bytes.Buffer
 	err := checkPIE(commands, dir, "bin/sample", &out)
 	if !errors.Is(err, errNoHeader) || out.Len() != count.Nothing {

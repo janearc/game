@@ -78,6 +78,7 @@ func (seat *Seat) wait(ctx context.Context, tell func(Standing)) error {
 		if err != nil {
 			return err
 		}
+		seat.hush(&standing)
 		if seat.lane == nil {
 			if err := seat.claim(ctx, &standing); err != nil {
 				return err
@@ -96,10 +97,21 @@ func (seat *Seat) wait(ctx context.Context, tell func(Standing)) error {
 	}
 }
 
+// hush takes the note off a standing that carries the one the run last
+// told, so that a note on the queue's files is said once and said again
+// only when it changes.
+func (seat *Seat) hush(standing *Standing) {
+	if standing.note == seat.noted {
+		standing.note = ""
+		return
+	}
+	seat.noted = standing.note
+}
+
 // claim takes a lane for the run when one is its to take: it waits behind
-// nobody and a lane is free; or every lane open is taken, the queue has
-// opened fewer than it may, and the machine is measured to have room for
-// another.
+// nobody and a lane the queue keeps open is free; or every lane kept open
+// is taken, the queue has opened fewer than it may, and the machine is
+// measured to have room for another.
 func (seat *Seat) claim(ctx context.Context, standing *Standing) error {
 	if !standing.first() {
 		return nil
@@ -108,25 +120,43 @@ func (seat *Seat) claim(ctx context.Context, standing *Standing) error {
 	if err != nil || at != noLane || !standing.mayOpen() {
 		return err
 	}
-	// a wait another run gave up holds the first lane for an instant when
-	// that lane is let go, and lets go at once: a second try a moment on
-	// takes it, where a measure would spend a minute first
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-seat.queue.system.After(tryAgainAfter):
-	}
-	at, err = seat.take(standing.lanes)
-	if err != nil || at != noLane {
+	if done, err := seat.tryAgain(ctx, standing); done || err != nil {
 		return err
 	}
-	seat.queue.measure(ctx, standing)
-	if !standing.opened {
-		return nil
+	return seat.open(ctx, standing)
+}
+
+// tryAgain is the run's second try at the lanes kept open, a moment on.
+// A wait another run gave up holds the first lane for an instant when it
+// is let go, and the second try takes it, where a measure would spend a
+// minute first. It says whether the run is done: stopped, or in a lane.
+func (seat *Seat) tryAgain(ctx context.Context, standing *Standing) (bool,
+	error) {
+	select {
+	case <-ctx.Done():
+		return true, nil
+	case <-seat.queue.system.After(tryAgainAfter):
+	}
+	at, err := seat.take(standing.lanes)
+	return at != noLane, err
+}
+
+// open measures the machine for another lane for the run and takes it
+// when there is room. A lane kept open that comes free while it measures
+// is taken at once and the measure is given up, for a lane free is
+// never left idle for a minute's looks.
+func (seat *Seat) open(ctx context.Context, standing *Standing) error {
+	free := func() (bool, error) {
+		at, err := seat.take(standing.lanes)
+		return at != noLane, err
+	}
+	if _, err := seat.queue.measure(ctx, standing, free); err != nil ||
+		!standing.opened {
+		return err
 	}
 	// a lane open from the first may have come free while it measured;
 	// that one is taken before another is opened
-	at, err = seat.take(standing.most)
+	at, err := seat.take(standing.most)
 	switch {
 	case err != nil:
 		return err
@@ -154,25 +184,56 @@ const tryAgainAfter = 100 * time.Millisecond
 // which it had, or noLane.
 func (seat *Seat) take(upTo int) (int, error) {
 	for at := count.One; at <= upTo; at++ {
-		file, err := os.OpenFile(seat.queue.lanePath(at),
-			os.O_RDWR|os.O_CREATE, fileMode)
+		file, err := seat.lockLane(at)
 		if err != nil {
 			return noLane, err
 		}
-		err = seat.queue.lock(file, syscall.LOCK_NB)
-		if err == nil {
+		if file != nil {
 			seat.lane = file
 			return at, nil
 		}
-		closeErr := file.Close()
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return noLane, errors.Join(err, closeErr)
-		}
-		if closeErr != nil {
-			return noLane, closeErr
-		}
 	}
 	return noLane, nil
+}
+
+// free is whether a lane among the first upTo is free now. It takes none:
+// it locks the lane to see and lets go at once.
+func (seat *Seat) free(upTo int) (bool, error) {
+	for at := count.One; at <= upTo; at++ {
+		file, err := seat.lockLane(at)
+		if err != nil || file != nil {
+			return file != nil, errors.Join(err, closed(file))
+		}
+	}
+	return false, nil
+}
+
+// closed is the closing of a file that may be none, which lets go of its
+// lock.
+func closed(file *os.File) error {
+	if file == nil {
+		return nil
+	}
+	return file.Close()
+}
+
+// lockLane locks the lane at that place without waiting, and gives its
+// file, or none when another run holds it.
+func (seat *Seat) lockLane(at int) (*os.File, error) {
+	file, err := os.OpenFile(seat.queue.lanePath(at),
+		os.O_RDWR|os.O_CREATE, fileMode)
+	if err != nil {
+		return nil, err
+	}
+	err = seat.queue.lock(file, syscall.LOCK_NB)
+	if err == nil {
+		return file, nil
+	}
+	closeErr := file.Close()
+	if !errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, errors.Join(err, closeErr)
+	}
+	return nil, closeErr
 }
 
 // start is the run in its lane: it says when it started, and is told so
@@ -192,6 +253,9 @@ func (seat *Seat) start(standing Standing, began time.Time, told bool,
 // line until the first lane is free, which it then holds, and any other
 // until the ticket ahead lets go of its lock. It ends too when the run is
 // stopped, or it is time to tell again; the wait goes on next time.
+//
+// A run at the head of a queue that keeps more lanes than one open looks
+// at the others every laneRecheck as well, and ends when it has taken one.
 func (seat *Seat) await(ctx context.Context, standing Standing) error {
 	path, keeps := seat.queue.lanePath(count.One), true
 	if !standing.first() {
@@ -201,20 +265,50 @@ func (seat *Seat) await(ctx context.Context, standing Standing) error {
 	if err != nil || waking == nil {
 		return err
 	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case got := <-waking.result:
-		seat.waking = nil
-		if keeps && got.err == nil {
-			seat.lane = got.file
-		} else if got.err == nil {
-			return got.file.Close()
+	retell := seat.queue.system.After(retellEvery)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case got := <-waking.result:
+			return seat.woken(got, keeps)
+		case <-retell:
+			return nil
+		case <-seat.rechecking(standing):
+			at, err := seat.take(standing.lanes)
+			if err != nil || at != noLane {
+				return err
+			}
 		}
-		return got.err
-	case <-seat.queue.system.After(retellEvery):
+	}
+}
+
+// woken is the end of a wait on a lock that was given: the lane, when it
+// is one the run keeps, and nothing but the trouble otherwise.
+func (seat *Seat) woken(got grabbed, keeps bool) error {
+	seat.waking = nil
+	if keeps && got.err == nil {
+		seat.lane = got.file
+	} else if got.err == nil {
+		return got.file.Close()
+	}
+	return got.err
+}
+
+// laneRecheck is how often a run first in line looks at the lanes after
+// the first, when the queue keeps more than one open. It is defined here:
+// a lane freed is taken within about a second, and a look at a few lock
+// files each second costs nothing.
+const laneRecheck = time.Second
+
+// rechecking is the time of the run's next look at the lanes after the
+// first, or never, for a run that is not first in line or a queue that
+// keeps one lane, which the run is woken on.
+func (seat *Seat) rechecking(standing Standing) <-chan time.Time {
+	if !standing.first() || standing.lanes <= oneLane {
 		return nil
 	}
+	return seat.queue.system.After(laneRecheck)
 }
 
 // wakingOn is the run's wait for the lock at that path: the one it has,
@@ -275,37 +369,65 @@ func drop(result <-chan grabbed) {
 // One look without room is enough to say no. Either way the standing is
 // given what was found, to be told.
 //
+// Between looks it asks free whether a lane kept open has come free, and
+// when one has it gives up the measure and says so: freed. A lane free is
+// not left idle for the rest of a minute's looks.
+//
 // A run stopped while it measures opens nothing; its wait ends as it
 // next waits.
-func (queue Queue) measure(ctx context.Context, standing *Standing) {
-	most, least := math.Inf(belowNothing), math.MaxInt
+func (queue Queue) measure(ctx context.Context, standing *Standing,
+	free func() (bool, error)) (bool, error) {
+	highest, lowest := math.Inf(belowNothing), math.MaxInt
 	for at := range samples {
-		average, cores, free, err := queue.system.Load()
-		if err != nil {
-			standing.measured = unmeasured + err.Error()
-			return
+		average, spare, room := queue.glance(standing)
+		if !room {
+			return false, nil
 		}
-		most, least = max(most, average), min(least, free)
-		if average >= float64(cores) || free < freeAtLeast {
-			kind := standing.kind
-			standing.measured = fmt.Sprintf(busyMachine, kind,
-				average, cores, free)
-			return
-		}
+		highest, lowest = max(highest, average), min(lowest, spare)
 		if at == count.Last(samples) {
 			break
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-queue.system.After(sampleEvery):
+		if over, freed, err := queue.pause(ctx, free); over {
+			return freed, err
 		}
 	}
 	standing.opened = true
 	standing.measured = fmt.Sprintf("another %s lane opened: for %s "+
 		"the load stayed under the cores, at most %.1f, and at least "+
 		"%d%% of memory was free", standing.kind, about(measureFor),
-		most, least)
+		highest, lowest)
+	return false, nil
+}
+
+// glance is one look at the machine: the load, the memory free in
+// percent, and whether there is room. A look that finds none, or cannot
+// be made, is said in the standing.
+func (queue Queue) glance(standing *Standing) (float64, int, bool) {
+	average, cores, spare, err := queue.system.Load()
+	switch {
+	case err != nil:
+		standing.measured = unmeasured + err.Error()
+		return average, spare, false
+	case average >= float64(cores) || spare < freeAtLeast:
+		standing.measured = fmt.Sprintf(busyMachine, standing.kind,
+			average, cores, spare)
+		return average, spare, false
+	}
+	return average, spare, true
+}
+
+// pause is the wait between two looks. It says whether the measure is
+// over, because the run was stopped or a lane came free, and which of
+// the two: freed, or trouble finding out.
+func (queue Queue) pause(ctx context.Context, free func() (bool, error)) (
+	over, freed bool, err error) {
+	select {
+	case <-ctx.Done():
+		return true, false, nil
+	case <-queue.system.After(sampleEvery):
+	}
+	freed, err = free()
+	return freed || err != nil, freed, err
 }
 
 // belowNothing is the sign math.Inf is given for minus infinity, defined

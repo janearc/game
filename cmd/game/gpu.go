@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 
 	"github.com/janearc/game/internal/config"
@@ -34,6 +33,16 @@ func reachesGPU(dir string, gpu, packages []string, errs io.Writer) bool {
 	if count.None(len(gpu)) {
 		return false
 	}
+	// Go owns its test flags, their values and the test binary's argument
+	// boundary. Plain package patterns are also valid go list operands.
+	// Named source files produce command-line-arguments, which cannot be
+	// matched to a configured GPU package by import path.
+	for _, word := range packages {
+		if strings.HasPrefix(word, "-") || strings.HasSuffix(word, ".go") {
+			fmt.Fprintln(errs, "lanes: go test options or source files require the gpu lane")
+			return true
+		}
+	}
 	driving, err := listed(dir, gpu)
 	var reached []string
 	if err == nil {
@@ -45,15 +54,16 @@ func reachesGPU(dir string, gpu, packages []string, errs io.Writer) bool {
 			"reach the GPU, so they take the gpu lane: %v\n", err)
 		return true
 	}
-	return slices.ContainsFunc(reached, among{driving}.has)
-}
-
-// among is a list of packages to be found in.
-type among struct{ packages []string }
-
-// has is whether the package is one of them.
-func (in among) has(pkg string) bool {
-	return slices.Contains(in.packages, pkg)
+	drivers := make(map[string]bool, len(driving))
+	for _, pkg := range driving {
+		drivers[pkg] = true
+	}
+	for _, pkg := range reached {
+		if drivers[pkg] {
+			return true
+		}
+	}
+	return false
 }
 
 // listed is the import path of every package go list gives for the
@@ -70,70 +80,21 @@ func listed(dir string, args []string) ([]string, error) {
 	return strings.Fields(string(out)), nil
 }
 
-// testPackages is the package patterns among go test's arguments: the
-// words that begin with a dot, or with the module's own path. With none,
-// go test tests the package in its folder, and so is it here.
-//
-// The word after a flag that takes its value as the next word is that
-// value, not a package: `-run .` and `-bench .` name no package.
-func testPackages(args []string, module string) []string {
-	var found []string
-	value := false
-	for _, word := range args {
-		if value {
-			value = false
-			continue
-		}
-		// a flag begins with a dash, so it is never a pattern below
-		value = takesNext(word)
-		ours := module != "" && strings.HasPrefix(word, module)
-		if strings.HasPrefix(word, ".") || ours {
-			found = append(found, word)
-		}
-	}
-	if count.None(len(found)) {
-		return []string{"."}
-	}
-	return found
-}
-
-// takesNext is whether the word is a go test flag whose value is the
-// word after it: one of goTestValued, with one dash or two, test. or not.
-// A flag that gives its value after an equals sign is named no such
-// thing, and takes no next word.
-func takesNext(word string) bool {
-	if !strings.HasPrefix(word, "-") {
-		return false
-	}
-	name := strings.TrimPrefix(strings.TrimLeft(word, "-"), "test.")
-	return slices.Contains(goTestValued, name)
-}
-
-// goTestValued is the go test flags that take a value, defined by go help
-// testflag and go help build.
-var goTestValued = []string{
-	"bench", "benchtime", "blockprofile", "blockprofilerate", "count",
-	"coverpkg", "coverprofile", "covermode", "cpu", "cpuprofile", "fuzz",
-	"fuzzcachedir", "fuzzminimizetime", "fuzztime", "list", "memprofile",
-	"memprofilerate", "mutexprofile", "mutexprofilefraction", "o",
-	"outputdir", "parallel", "run", "skip", "shuffle", "timeout", "trace",
-	"vet", "exec", "p", "tags", "ldflags", "gcflags", "asmflags", "mod",
-	"modfile", "overlay", "pgo", "toolexec", "C",
-}
-
 // suiteLanes is the lanes the whole suite of the tree here takes.
 func suiteLanes(here repo.Repo, cfg config.Config) ([]*lane, error) {
 	kinds := testLanes(here.Dir(), cfg, []string{"./..."})
 	suite := lanes.Of(here.Dir())
-	return takeLanes(kinds, suite)
+	return takeLanes(lanesOf(cfg), kinds, suite)
 }
 
-// takeLanes takes a lane of each kind, in the order given. A lane that
-// cannot be taken lets the ones taken before it go, and is the error.
-func takeLanes(kinds []string, run lanes.Run) ([]*lane, error) {
+// takeLanes takes a lane of each kind, in the order given, of the lanes
+// known. A lane that cannot be taken lets the ones taken before it go,
+// and is the error.
+func takeLanes(known laneSet, kinds []string, run lanes.Run) ([]*lane,
+	error) {
 	var held []*lane
 	for _, kind := range kinds {
-		taken, err := waitForLane(kind, run)
+		taken, err := waitForLane(known, kind, run)
 		if err != nil {
 			letGo(held, err)
 			return nil, err

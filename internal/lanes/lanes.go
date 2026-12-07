@@ -9,11 +9,13 @@
 // leaves a ticket the next one sees is dead and clears.
 //
 // A lane is a lock file the run in it holds. A run first in line blocks
-// on the first lane's lock and is woken when that lane is let go; any
-// other blocks on the lock of the run directly ahead. Nothing polls.
+// on the first lane's lock and is woken when it is let go; any other
+// blocks on the lock of the run ahead. Nothing polls but a run first in
+// line, when a least file keeps more than one lane open.
 //
-// A second or third lane is opened, or found free, only when the run
-// first in line measures the machine and finds room.
+// A lane after the first few the least file keeps open is opened only
+// when the run first in line measures the machine and finds room. A run
+// that is measuring takes any lane kept open the moment it sees it free.
 package lanes
 
 import (
@@ -67,6 +69,20 @@ type Queue struct {
 	pid       int
 	leftovers string
 	priority  *PriorityPolicy
+	// reading is a queue only looked at: what dead runs left is left
+	reading bool
+}
+
+// MostLanes is the most lanes any queue opens. AtMost holds a queue to
+// no more, and a config may ask for no more.
+const MostLanes = mostLanes
+
+// ReadOnly is the queue looked at and never changed: a look leaves the
+// tickets of dead runs, and what they left, where they are. It is for a
+// queue whose folder game found but was not told of.
+func (queue Queue) ReadOnly() Queue {
+	queue.reading = true
+	return queue
 }
 
 // Tidying is the queue clearing what a dead run left behind: the folder
@@ -148,6 +164,9 @@ type Seat struct {
 	ticket  ticket
 	waited  time.Duration
 	trouble error
+	// noted is the note of the standing last told, so that a note about
+	// a queue's files is said once and not at every telling.
+	noted string
 }
 
 // Join puts the run at the back of the queue. The ticket is locked
@@ -372,8 +391,10 @@ func (queue Queue) stand(mine string) (Standing, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	standing := Standing{kind: queue.kind(), lanes: queue.lanes,
-		most: queue.mostOpen(), now: queue.now()}
+	most := queue.mostOpen()
+	least, note := queue.leastOpen(most)
+	standing := Standing{kind: queue.kind(), lanes: max(queue.lanes, least),
+		most: most, note: note, now: queue.now()}
 	for _, entry := range entries {
 		live, err := queue.look(entry, &standing)
 		if err != nil {
@@ -420,9 +441,13 @@ func (queue Queue) look(entry fs.DirEntry, standing *Standing) (*ticket,
 
 // clearDead removes the ticket of a run that ended without leaving, and
 // what the run left behind it, saying so in the standing. A ticket that
-// cannot be read leaves nothing to clear but itself.
+// cannot be read leaves nothing to clear but itself. A queue only read
+// clears nothing.
 func (queue Queue) clearDead(file *os.File, name string,
 	standing *Standing) error {
+	if queue.reading {
+		return nil
+	}
 	text, _ := io.ReadAll(file)
 	dead := readTicket(name, string(text))
 	if said := queue.tidy(dead); said != "" {
@@ -476,8 +501,12 @@ func marked(dead ticket) bool {
 
 // clearJoining removes a ticket left half made by a run that died making
 // it: one older than any making takes, and whose lock nobody holds. A run
-// stopped while it made one, a laptop asleep, still holds it.
+// stopped while it made one, a laptop asleep, still holds it. A queue
+// only read clears nothing.
 func (queue Queue) clearJoining(entry fs.DirEntry) error {
+	if queue.reading {
+		return nil
+	}
 	info, err := entry.Info()
 	if err != nil {
 		return ignoreGone(err)
@@ -518,6 +547,48 @@ func (queue Queue) mostOpen() int {
 // mostFile is the file in a queue's folder that says the most lanes it
 // opens.
 const mostFile = "most" // defined here
+
+// leastOpen is the fewest lanes the queue keeps open, which a run first
+// in line takes at once without measuring: what the file named least in
+// its folder says, a count of one to three, held to the most. With no
+// such file it is one lane.
+//
+// A file that cannot be read, or does not say a count of one to three,
+// is passed over, and the second thing returned says so. So does a count
+// above the most, which is held to it.
+func (queue Queue) leastOpen(most int) (int, string) {
+	text, err := os.ReadFile(filepath.Join(queue.dir, leastFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return oneLane, ""
+	}
+	if err != nil {
+		return oneLane, fmt.Sprintf(leastUnread, queue.kind(), err)
+	}
+	said := strings.TrimSpace(string(text))
+	least, unread := strconv.Atoi(said)
+	if unread != nil || least < oneLane || least > mostLanes {
+		return oneLane, fmt.Sprintf(leastNotACount, queue.kind(), said)
+	}
+	if least > most {
+		return most, fmt.Sprintf(leastAboveMost, queue.kind(), least, most,
+			plural(most, "lane"))
+	}
+	return least, ""
+}
+
+// leastFile is the file in a queue's folder that says the fewest lanes it
+// keeps open.
+const leastFile = "least" // defined here
+
+// what a queue says of a least file it passes over or holds to the most.
+const (
+	leastUnread = "the %s queue's least file could not be read, so one " +
+		"lane is kept open: %v"
+	leastNotACount = "the %s queue's least file says %q, which is not " +
+		"1, 2 or 3, so one lane is kept open"
+	leastAboveMost = "the %s queue's least of %d is above its most of " +
+		"%d, so it keeps %s open"
+)
 
 // ignoreGone is the error of reaching a file, nothing when another run
 // removed it first.

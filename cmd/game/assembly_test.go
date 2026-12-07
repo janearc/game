@@ -44,21 +44,27 @@ func TestStackBuildsVetsAndTestsEveryModuleOfTheAssembly(t *testing.T) {
 	t.Parallel()
 	dir, stand := assembled(t)
 	modules := []string{"puzzlemouth", "okapi/sub"}
-	err := stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
-		"HEAD", modules)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"puzzlemouth: go vet ./...", "puzzlemouth: go test ./...",
-		"sub: go vet ./...", "sub: go test ./...",
-	}
-	if !slices.Equal(stand.said, want) {
-		t.Errorf("asked %q, want %q", stand.said, want)
-	}
-	for at, module := range []string{"puzzlemouth", "okapi/sub"} {
-		if !strings.HasSuffix(stand.dirs[at*2], module) {
-			t.Errorf("%s was run in %s", module, stand.dirs[at*2])
+	for fresh, test := range map[bool]string{
+		false: "go test ./...",
+		true:  "go test -count=1 ./...",
+	} {
+		stand = walked{}
+		err := stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
+			"HEAD", modules, fresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"puzzlemouth: go vet ./...", "puzzlemouth: " + test,
+			"sub: go vet ./...", "sub: " + test,
+		}
+		if !slices.Equal(stand.said, want) {
+			t.Errorf("asked %q, want %q", stand.said, want)
+		}
+		for at, module := range modules {
+			if !strings.HasSuffix(stand.dirs[at*2], module) {
+				t.Errorf("%s was run in %s", module, stand.dirs[at*2])
+			}
 		}
 	}
 }
@@ -69,7 +75,7 @@ func TestStackBuildsStopsAtAModuleThatDoesNotVet(t *testing.T) {
 	dir, stand := assembled(t)
 	stand.fail = "go vet"
 	err := stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
-		"HEAD", []string{"a", "b"})
+		"HEAD", []string{"a", "b"}, false)
 	if err == nil || !strings.Contains(err.Error(), "a: go vet") {
 		t.Fatalf("got %v, want the vet refusal", err)
 	}
@@ -84,7 +90,7 @@ func TestStackBuildsStopsAtAModuleWhoseTestsFail(t *testing.T) {
 	dir, stand := assembled(t)
 	stand.fail = "go test"
 	err := stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
-		"HEAD", []string{"a", "b"})
+		"HEAD", []string{"a", "b"}, false)
 	if err == nil || !strings.Contains(err.Error(), "a: go test") {
 		t.Fatalf("got %v, want the test refusal", err)
 	}
@@ -99,7 +105,7 @@ func TestStackBuildsAsksNothingOfAStackWithNoModule(t *testing.T) {
 	t.Parallel()
 	stand := &walked{}
 	err := stackBuilds(repoAt(t.TempDir()), blankConfig(), stand.run,
-		io.Discard, "abc", nil)
+		io.Discard, "abc", nil, false)
 	if err != nil || len(stand.said) != 0 {
 		t.Fatalf("err %v, asked %q", err, stand.said)
 	}
@@ -111,7 +117,7 @@ func TestStackBuildsRefusesACommitItCannotUnpack(t *testing.T) {
 	dir, stand := assembled(t)
 	missing := strings.Repeat("0", len(fakeObject))
 	err := stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
-		missing, []string{"a"})
+		missing, []string{"a"}, false)
 	if err == nil || !strings.HasPrefix(err.Error(), "the assembly "+missing) {
 		t.Fatalf("got %v, want the archive refusal", err)
 	}
@@ -127,7 +133,7 @@ func TestStackBuildsLeavesNoDirectoryBehind(t *testing.T) {
 		dir, stand := assembled(t)
 		stand.fail = fail
 		_ = stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
-			"HEAD", []string{"a"})
+			"HEAD", []string{"a"}, false)
 		laid := filepath.Dir(stand.dirs[0])
 		if _, err := os.Stat(laid); err == nil {
 			t.Errorf("failing %q: %s was left", fail, laid)
@@ -141,7 +147,7 @@ func TestStackBuildsRefusesWithoutATempDirectory(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "not-here")
 	t.Setenv("TMPDIR", gone)
 	err := stackBuilds(repoAt(dir), blankConfig(), stand.run, io.Discard,
-		"HEAD", []string{"a"})
+		"HEAD", []string{"a"}, false)
 	if err == nil {
 		t.Fatal("a stack was checked with nowhere to unpack it")
 	}

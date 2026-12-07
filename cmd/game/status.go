@@ -74,7 +74,7 @@ func (line statusLine) said() string {
 // statusVerb is game status, asking the go on the path and saying the
 // store's warnings on stderr.
 func statusVerb(here repo.Repo, cfg config.Config, out io.Writer) error {
-	return status(here, cfg, run, out, os.Stderr)
+	return status(here, cfg, nil, out, os.Stderr)
 }
 
 // status says, for each package of the module that has tests, whether

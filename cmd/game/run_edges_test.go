@@ -43,7 +43,7 @@ func TestTestsGivesGoWhatTheConfigAsks(t *testing.T) {
 		var out bytes.Buffer
 		cfg := checking(t, each.checks)
 		if err := tests(work.Dir(), cfg, stand.run, &out,
-			false); err != nil {
+			false, false); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(stand.said, each.want) {
@@ -69,7 +69,7 @@ func TestTestsRunsNoEmptyGroup(t *testing.T) {
 	checks := countHeld(t, "some-checks")
 	cfg := checking(t, checks)
 	err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run,
-		&bytes.Buffer{}, false)
+		&bytes.Buffer{}, false, false)
 	want := []string{"root: go list -f {{.ImportPath}} {{.TestImports}} " +
 		"{{.XTestImports}} ./...",
 		fmt.Sprintf("root: env RAPID_CHECKS=%[1]d go test "+
@@ -88,7 +88,7 @@ func TestTestsSaysWhatFailed(t *testing.T) {
 	cfg := checking(t, countHeld(t, "some-checks"))
 	stand := &asked{fail: "go list", gives: listing}
 	err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run,
-		&bytes.Buffer{}, false)
+		&bytes.Buffer{}, false, false)
 	if err == nil || len(stand.said) != count.One {
 		t.Errorf("go list failed: %v, asked %q", err, stand.said)
 	}
@@ -96,7 +96,7 @@ func TestTestsSaysWhatFailed(t *testing.T) {
 		// a package's own name: the rapid group's flags come before it
 		stand := &asked{fail: fail, gives: listing}
 		err := tests(cleaned(t, "root", nil).Dir(), cfg, stand.run,
-			&bytes.Buffer{}, false)
+			&bytes.Buffer{}, false, false)
 		// the listing and both groups
 		asked := countHeld(t, "listed-and-two-groups")
 		if err == nil || !strings.Contains(err.Error(), fail) ||

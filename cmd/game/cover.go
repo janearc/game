@@ -15,10 +15,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/coverprofile"
 )
 
 // covered is one file's lines, or statements for Go: how many could run,
@@ -131,11 +131,13 @@ func profileFiles(dir string) ([]covered, error) {
 	if err != nil {
 		return nil, err
 	}
-	profile, err := root.ReadFile(goProfile)
-	if err = errors.Join(err, root.Close()); err != nil {
+	defer root.Close()
+	profile, err := root.Open(goProfile)
+	if err != nil {
 		return nil, err
 	}
-	return goCovered(string(profile))
+	files, err := readCoverage(profile)
+	return files, errors.Join(err, profile.Close())
 }
 
 // mergeInto reads the profiles of the groups, relative to dir, and writes
@@ -208,65 +210,26 @@ func coverGoHTML(dir string, by runner, out io.Writer) error {
 	return err
 }
 
-// startLine is the line a profile's span begins on, from "12.3,14.2", and
-// nothing for a span it cannot read.
-func startLine(span string) int {
-	line, _, _ := strings.Cut(span, ".")
-	number, _ := strconv.Atoi(line)
-	return number
-}
+var errProfile = errors.New("cover: invalid Go cover profile")
 
-// errProfile is a cover profile line game cannot read.
-var errProfile = errors.New("cover: a profile line it cannot read")
-
-// profileFields is what a profile line holds after the file: the span,
-// the statement count and the run count, defined by go's profile format.
-const profileFields = 3
-
-// goCovered is a Go cover profile's statements, file by file. A block
-// listed twice counts once, run if either says so.
-func goCovered(profile string) ([]covered, error) {
-	type block struct{ count, ran, line int }
-	blocks := map[string]map[string]block{}
-	for _, line := range strings.Split(profile, "\n") {
-		if line == "" || strings.HasPrefix(line, "mode:") {
-			continue
-		}
-		var span string
-		var counted, runs int
-		file, rest, found := strings.Cut(line, ":")
-		if !found {
-			return nil, fmt.Errorf("%w: %q", errProfile, line)
-		}
-		read, err := fmt.Sscanf(rest, "%s %d %d", &span, &counted,
-			&runs)
-		if err != nil || read != profileFields {
-			return nil, fmt.Errorf("%w: %q", errProfile, line)
-		}
-		if blocks[file] == nil {
-			blocks[file] = map[string]block{}
-		}
-		seen := blocks[file][span]
-		seen.count = counted
-		seen.line = startLine(span)
-		if count.Positive(runs) {
-			seen.ran = counted
-		}
-		blocks[file][span] = seen
+func readCoverage(input io.Reader) ([]covered, error) {
+	profiles, err := coverprofile.Read(input)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errProfile, err)
 	}
-	files := make([]covered, count.Nothing, len(blocks))
-	for file, spans := range blocks {
-		summed := covered{path: file}
-		for _, each := range spans {
-			summed.count += each.count
-			summed.ran += each.ran
-			if count.Positive(each.count) && count.None(each.ran) {
-				summed.missed = append(summed.missed, each.line)
+	var files []covered
+	for _, p := range profiles {
+		f := covered{path: p.FileName}
+		for _, block := range p.Blocks {
+			f.count += block.NumStmt
+			if block.Count > 0 {
+				f.ran += block.NumStmt
+			} else if block.NumStmt > 0 {
+				f.missed = append(f.missed, block.StartLine)
 			}
 		}
-		slices.Sort(summed.missed)
-		summed.missed = slices.Compact(summed.missed)
-		files = append(files, summed)
+		f.missed = slices.Compact(f.missed)
+		files = append(files, f)
 	}
 	return files, nil
 }

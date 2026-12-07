@@ -228,7 +228,7 @@ func TestReleaseAfterUnstickCarriesNoTrace(t *testing.T) {
 		t.Fatal(".sticky is still in the working tree after unstick")
 	}
 
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	if err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, testCommit, testBuilt); err != nil {
@@ -259,7 +259,7 @@ func TestReleaseRefusesWhileStuck(t *testing.T) {
 	if _, err := sticky.Stick(one, road, "partner"); err != nil {
 		t.Fatalf("stick: %v", err)
 	}
-	err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt)
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard, testCommit, testBuilt)
 	if err == nil || !strings.Contains(err.Error(), "unstick first") {
 		t.Fatalf("want the unstick refusal, got %v", err)
 	}
@@ -274,7 +274,7 @@ func TestReleasePushRefusesWhileStuck(t *testing.T) {
 	one, _, road, dist := stickyFixture(t)
 	cfg := cfgFor(t, "ada", road, dist)
 
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	// stuck by a name that is not this project's release author, so
@@ -298,7 +298,7 @@ func TestReleasePushRefusesWhileStuck(t *testing.T) {
 	if err := unstick(one, cfg, quiet); err != nil {
 		t.Fatalf("unstick: %v", err)
 	}
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release after unstick: %v", err)
 	}
 	if err := releasePush(one, cfg, "v1", pushWays{}, io.Discard, testCommit, testBuilt); err != nil {
@@ -317,7 +317,7 @@ func TestReleasePushBehindTheSticker(t *testing.T) {
 	one, two, road, dist := stickyFixture(t)
 	cfg := cfgFor(t, "ada", road, dist)
 
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard, testCommit, testBuilt); err != nil {
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard, testCommit, testBuilt); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	if _, err := sticky.Stick(two, road, "partner"); err != nil {
@@ -444,7 +444,7 @@ func TestUnstickBehindTheStickerRefusesFirst(t *testing.T) {
 		t.Error("a refused unstick removed the claim")
 	}
 
-	if err := syncBuild(two, cfg, io.Discard); err != nil {
+	if _, err := syncBuild(two, cfg, io.Discard); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	if err := unstick(two, cfg, quiet); err != nil {

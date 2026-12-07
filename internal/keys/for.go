@@ -143,8 +143,9 @@ func rapidInput(ask Asked) Input {
 // the directory a symbolic link points to, so a root reached through
 // one is told by both names.
 type tree struct {
-	files fs.FS
-	roots []string
+	files    fs.FS
+	roots    []string
+	relative map[string]string // absolute directory -> relative spelling, empty when outside
 }
 
 // newTree is the files of dir, which is the root.
@@ -156,7 +157,7 @@ func newTree(files fs.FS, dir string) tree {
 			roots = append(roots, real)
 		}
 	}
-	return tree{files: files, roots: roots}
+	return tree{files: files, roots: roots, relative: make(map[string]string)}
 }
 
 // within is where a package's directory is relative to the root, and
@@ -174,15 +175,20 @@ func (root tree) within(dir string) (string, bool, error) {
 		return "", false, fmt.Errorf("directory %q cannot be made "+
 			"relative to the tree %q", dir, root.roots)
 	}
+	if rel, found := root.relative[dir]; found {
+		return rel, rel != "", nil
+	}
 	for _, spelling := range spellings(dir) {
 		for _, at := range root.roots {
 			// a directory outside gives "..", or nothing at all
 			rel, _ := filepath.Rel(at, spelling)
 			if filepath.IsLocal(rel) {
-				return filepath.ToSlash(rel), true, nil
+				root.relative[dir] = filepath.ToSlash(rel)
+				return root.relative[dir], true, nil
 			}
 		}
 	}
+	root.relative[dir] = ""
 	return "", false, nil
 }
 

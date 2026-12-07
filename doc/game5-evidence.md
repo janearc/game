@@ -152,13 +152,15 @@ a broken outcome is replaced by any other state. `killed`, `timed out`
 and `unbuildable` over each other leave the first, and a survivor
 replaces them.
 
-`PutOutcome`, `GetOutcome` and `Outcomes(pkg, sum)` file and read
+`FileOutcome`, `GetOutcome` and `Outcomes(pkg, sum)` file and read
 them, and `AllOutcomes(pkg)` gives the outcomes of a package under every
 key it has any under. `Latest` and `LatestMutation` pass over the
 folder.
 
-a first outcome is filed by a hard link, as `Put` files a pass, so a
-kill filed by one process cannot land over a survivor filed by another.
+Writers lock the package key’s outcome directory while comparing the
+previous verdict and renaming the new file into place. A concurrent kill
+therefore leaves a survivor in place, including when both writers upgrade
+an earlier broken outcome. Other package keys have independent locks.
 
 a later run reuses a filed killed, timed out, survived or unbuildable
 outcome and does not run that mutant again. a timeout under the

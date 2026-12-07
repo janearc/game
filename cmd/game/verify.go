@@ -53,7 +53,7 @@ func (say told) failed(step string, err error) error {
 // with lint harden in the .game, the harden layers beyond the source
 // rules run over what the build left, and a finding fails the member.
 func verify(here repo.Repo, cfg config.Config, out io.Writer) error {
-	return verifyWith(here, cfg, run, out)
+	return verifyWith(here, cfg, nil, out)
 }
 
 // verifyWith is verify running its tools with by. its check runs the
@@ -76,7 +76,7 @@ func verifyWith(here repo.Repo, cfg config.Config, by runner,
 		if err := say.step("build", "start", "", "", noCount); err != nil {
 			return err
 		}
-		err := buildBinaries(here, cfg, madeBy(here), by, out,
+		err := buildBinaries(here, cfg, madeBy(here), by.command(), out,
 			stdoutColour())
 		if err != nil {
 			return say.failed("build", err)
@@ -102,7 +102,7 @@ func verifyWith(here repo.Repo, cfg config.Config, by runner,
 	if err := say.step("harden", "start", "", "", noCount); err != nil {
 		return err
 	}
-	beyond, err := hardenBeyondSource(here.Dir(), by)
+	beyond, err := hardenBeyondSource(here.Dir(), by.command())
 	if err != nil {
 		return say.failed("harden", err)
 	}

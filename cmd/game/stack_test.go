@@ -315,7 +315,7 @@ func TestReleaseStackPreparesAndSaysSo(t *testing.T) {
 	own, dist, member, cfg := stackFixture(t)
 	var out bytes.Buffer
 	var err error
-	err = releaseStack(own, cfg, "v1", "dist", false, &out, testCommit, testBuilt)
+	err = releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, &out, testCommit, testBuilt)
 	said := out.String()
 	for _, line := range []string{
 		"stack s v1: 1 members from their dists, prepared ",
@@ -334,12 +334,12 @@ func TestReleaseStackPreparesAndSaysSo(t *testing.T) {
 		"README.md": "wow!\n",
 	})
 	out.Reset()
-	err = releaseStack(own, cfg, "v2", "dist", false, &out, testCommit, testBuilt)
+	err = releaseStack(own, cfg, "v2", "dist", releaseCheckAsk{}, &out, testCommit, testBuilt)
 	kept, _ := own.Git("rev-parse", "--verify", "-q", refOf("v2"))
 	if err == nil || !strings.Contains(err.Error(), "not clean") || kept != "" {
 		t.Errorf("not clean: err %v, ref %q\n%s", err, kept, out.String())
 	}
-	err = releaseStack(own, cfg, "v2", "dist", true, &out, testCommit, testBuilt)
+	err = releaseStack(own, cfg, "v2", "dist", releaseCheckAsk{mean: true}, &out, testCommit, testBuilt)
 	if err != nil {
 		t.Errorf("meant: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestReleaseStackRefusesBeforeItStarts(t *testing.T) {
 	noStackBlocks := slices.Concat(distOnly, memberBlock)
 	noStack := loadedAs(t, "s", noStackBlocks, nil)
 	var out bytes.Buffer
-	err := releaseStack(own, cfg, "v1", "dist", false, &out, devCommit, "")
+	err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, &out, devCommit, "")
 	if err == nil || !strings.Contains(err.Error(), "built by go rather than by game") {
 		t.Errorf("unstamped: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestReleaseStackRefusesBeforeItStarts(t *testing.T) {
 		{"a from that is neither", cfg, "nope", "--from is road or dist"},
 	}
 	for _, each := range cases {
-		err = releaseStack(own, each.cfg, "v1", each.from, false, &out, testCommit, testBuilt)
+		err = releaseStack(own, each.cfg, "v1", each.from, releaseCheckAsk{}, &out, testCommit, testBuilt)
 		if err == nil || !strings.Contains(err.Error(), each.want) {
 			t.Errorf("%s: want %q, got %v", each.name, each.want, err)
 		}
@@ -526,7 +526,7 @@ func TestReleaseStackRefusesAClaimedRoot(t *testing.T) {
 	if _, err := sticky.Stick(one, road, "partner"); err != nil {
 		t.Fatalf("stick: %v", err)
 	}
-	err := releaseStack(one, cfg, "v1", "dist", false, io.Discard, testCommit, testBuilt)
+	err := releaseStack(one, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard, testCommit, testBuilt)
 	if err == nil || !strings.Contains(err.Error(), "unstick first") {
 		t.Fatalf("want the unstick refusal, got %v", err)
 	}
@@ -547,7 +547,7 @@ func TestReleaseStackChecksTheRootAsAReleaseDoes(t *testing.T) {
 	needing := loadedAs(t, "s", projects,
 		[]string{"stack a main", "needs TOKEN a test"})
 	var out bytes.Buffer
-	err := releaseStack(own, needing, "v1", "dist", false, &out, testCommit, testBuilt)
+	err := releaseStack(own, needing, "v1", "dist", releaseCheckAsk{}, &out, testCommit, testBuilt)
 	if err == nil || !strings.Contains(err.Error(),
 		"set the needed settings") ||
 		!strings.Contains(out.String(), "TOKEN is needed: a test") {
@@ -564,7 +564,7 @@ func TestReleaseStackChecksTheRootAsAReleaseDoes(t *testing.T) {
 func TestReleaseStackKeepsAnEarlierStackWhenItRefuses(t *testing.T) {
 	t.Parallel()
 	own, _, member, cfg := stackFixture(t)
-	if err := releaseStack(own, cfg, "v1", "dist", false, io.Discard,
+	if err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard,
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestReleaseStackKeepsAnEarlierStackWhenItRefuses(t *testing.T) {
 		".game":     "name a\nlint exclaim\n",
 		"README.md": "wow!\n",
 	})
-	err := releaseStack(own, cfg, "v1", "dist", false, io.Discard, testCommit, testBuilt)
+	err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard, testCommit, testBuilt)
 	if err == nil || !strings.Contains(err.Error(), "not clean") {
 		t.Fatalf("not clean: %v", err)
 	}
@@ -605,7 +605,7 @@ func TestReleaseStackRefusesAClaimItCannotRead(t *testing.T) {
 	one, _, _, _ := stickyFixture(t)
 	_, _, _, cfg := stackFixture(t)
 	stuckUnreadably(t, one)
-	err := releaseStack(one, cfg, "v1", "dist", false, io.Discard, testCommit, testBuilt)
+	err := releaseStack(one, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard, testCommit, testBuilt)
 	if err == nil || !strings.Contains(err.Error(), ".sticky") {
 		t.Errorf("an unreadable claim: %v, want .sticky named", err)
 	}
@@ -620,7 +620,7 @@ func TestReleaseStackRefusesAClaimItCannotRead(t *testing.T) {
 func TestReleaseStackRefusesAMemberThatDoesNotVet(t *testing.T) {
 	t.Parallel()
 	own, _, member, cfg := stackFixture(t)
-	if err := releaseStack(own, cfg, "v1", "dist", false, io.Discard,
+	if err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard,
 		testCommit, testBuilt); err != nil {
 		t.Fatalf("the member as it was: %v", err)
 	}
@@ -628,7 +628,7 @@ func TestReleaseStackRefusesAMemberThatDoesNotVet(t *testing.T) {
 		"a.go": "package a\n\nimport \"fmt\"\n\n" +
 			"// A is a.\nfunc A() { fmt.Printf(\"%d\\n\", \"a\") }\n",
 	})
-	err := releaseStack(own, cfg, "v2", "dist", false, io.Discard, testCommit, testBuilt)
+	err := releaseStack(own, cfg, "v2", "dist", releaseCheckAsk{}, io.Discard, testCommit, testBuilt)
 	kept, _ := own.Git("rev-parse", "--verify", "-q", refOf("v2"))
 	if err == nil || !strings.Contains(err.Error(), "vet") || kept != "" {
 		t.Errorf("a member that does not vet: err %v, ref %q", err, kept)
@@ -643,7 +643,7 @@ func TestReleaseStackRefusesAMemberWhoseTestsFail(t *testing.T) {
 		"a_test.go": "package a\n\nimport \"testing\"\n\n" +
 			"func TestA(t *testing.T) { t.Fatal(\"no\") }\n",
 	})
-	err := releaseStack(own, cfg, "v1", "dist", false, io.Discard, testCommit, testBuilt)
+	err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard, testCommit, testBuilt)
 	kept, _ := own.Git("rev-parse", "--verify", "-q", refOf("v1"))
 	if err == nil || !strings.Contains(err.Error(), "FAIL") || kept != "" {
 		t.Errorf("a member whose tests fail: err %v, ref %q", err, kept)

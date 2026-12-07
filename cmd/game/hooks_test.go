@@ -161,7 +161,7 @@ func TestPreparingAReleaseRunsNoHook(t *testing.T) {
 	lines = append(lines, `hook release :: echo ran >> "$OUT"`)
 	cfg := loadedAs(t, "x", lines, nil)
 	driven, _ := consoleFor(false, "")
-	err := releasePrepare(one, cfg, "v1", false, driven, testCommit,
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, driven, testCommit,
 		testBuilt)
 	if err != nil {
 		t.Fatal(err)

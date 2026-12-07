@@ -171,14 +171,13 @@ func (made Result) Commit() string { return made.commit }
 // Tree is the flat tree the release carries.
 func (made Result) Tree() string { return made.tree }
 
-// plan gives the branch's tree and dist's main, fetching main when dist has
-// one, and the working lists the tree leaves out. Prepare and Diff both
-// start here.
-func plan(here repo.Repo, asked Options) (tree, parent string, left []string,
+// releaseTree builds the flat tree with its omissions and licence, and
+// reports the working lists it left out.
+func releaseTree(here repo.Repo, asked Options) (tree string, left []string,
 	err error) {
 	omit, left, err := leftOut(here, asked.omit, asked.revision())
 	if err != nil {
-		return "", "", nil, err
+		return "", nil, err
 	}
 	if asked.license != "" && asked.projectLicense {
 		tree, err = here.TreeWithProjectLicense(
@@ -191,6 +190,14 @@ func plan(here repo.Repo, asked Options) (tree, parent string, left []string,
 	} else {
 		tree, err = here.TreeWithout(asked.revision(), omit)
 	}
+	return tree, left, err
+}
+
+// plan gives the release tree, the working lists left out, and dist's
+// main, fetching main when dist has one.
+func plan(here repo.Repo, asked Options) (tree, parent string, left []string,
+	err error) {
+	tree, left, err = releaseTree(here, asked)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -293,6 +300,22 @@ func NewDifference(tree, parent, stat, patch string, same bool,
 		same: same, hits: hits, left: left}
 }
 
+// Preflight sweeps the flat release tree before the project's checks.
+// Prepare rebuilds and sweeps the release again before keeping its ref.
+func Preflight(here repo.Repo, asked Options) error {
+	if err := CheckGitEnvironment(); err != nil {
+		return err
+	}
+	if err := preparable(here, asked); err != nil {
+		return err
+	}
+	tree, _, err := releaseTree(here, asked)
+	if err != nil {
+		return err
+	}
+	return refuseRelease(here, asked, tree)
+}
+
 // Prepare makes the release commit and keeps it at ref(tag) for its push.
 // it refuses if the sweep finds anything.
 func Prepare(here repo.Repo, asked Options) (*Result, error) {
@@ -311,7 +334,7 @@ func Prepare(here repo.Repo, asked Options) (*Result, error) {
 	if err := flatCommit(here, asked, &res); err != nil {
 		return nil, err
 	}
-	if err := refuseRelease(here, asked, &res); err != nil {
+	if err := refuseRelease(here, asked, res.commit); err != nil {
 		return nil, err
 	}
 	_, err = here.Git("update-ref", ref(asked.tag), res.commit)
@@ -377,17 +400,16 @@ func flat(
 	return made, false, err
 }
 
-// refuseRelease sweeps the commit's tree and looks for the setting values.
+// refuseRelease sweeps the release tree and looks for the setting values.
 // any hit refuses the release. the history is not swept: the release is
 // one flat commit, so the road's history never leaves.
-func refuseRelease(here repo.Repo, asked Options, res *Result) error {
-	hits, err := swept(here, res.commit, asked, asked.allow, asked.exclude)
+func refuseRelease(here repo.Repo, asked Options, rev string) error {
+	hits, err := swept(here, rev, asked, asked.allow, asked.exclude)
 	if err != nil {
 		return err
 	}
-	res.hits = hits
-	if count.Positive(len(res.hits)) {
-		return fmt.Errorf("refused: %s", describe(res.hits))
+	if count.Positive(len(hits)) {
+		return fmt.Errorf("refused: %s", describe(hits))
 	}
 	return nil
 }

@@ -12,7 +12,8 @@ import (
 
 // lintVerb is game lint. it lists every finding unless --count, tallying
 // on the call's output, and saying on standard error that there are no
-// rules. lint.Verdict decides the exit code.
+// rules. with --since REV it lints only what changed between REV and
+// HEAD, as lint.RunSince says. lint.Verdict decides the exit code.
 func lintVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	out, tallies := call.Out(), call.On("count")
 	rules, err := lint.Describe(cfg.Lint())
@@ -27,7 +28,7 @@ func lintVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 		)
 		return nil
 	}
-	found, err := rules.Run(here)
+	found, err := lintFound(rules, here, call)
 	if err != nil {
 		return err
 	}
@@ -50,4 +51,15 @@ func lintVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	}
 	fmt.Fprintln(out, "lint: clean")
 	return nil
+}
+
+// lintFound is what the rules find: in the whole tree, or with --since
+// in the files changed between that revision and HEAD.
+func lintFound(
+	rules lint.Lint, here repo.Repo, call pzm.Call,
+) ([]lint.Finding, error) {
+	if call.Given("since") {
+		return rules.RunSince(here, call.Value("since"))
+	}
+	return rules.Run(here)
 }

@@ -50,7 +50,7 @@ func (warning Warning) String() string {
 
 // Warnings is what reading the repository's settings warned about, in the
 // order it was found.
-func (cfg Config) Warnings() []Warning { return cfg.warnings }
+func (cfg Config) Warnings() []Warning { return slices.Clone(cfg.warnings) }
 
 // warn keeps a warning about a file, or a line of one.
 func (cfg *Config) warn(where string, at int, format string, args ...any) {

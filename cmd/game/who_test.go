@@ -20,6 +20,9 @@ func TestWhoNamesTheReleaseAndTheLastThree(t *testing.T) {
 	tree := gitTree(t, filepath.Join(root, "own"), map[string]string{
 		"a.txt": "one\n",
 	})
+	// This test verifies author rendering. Override global author-specific settings.
+	gitAt(t, tree.Dir(), "config", "author.name", "stack")
+	gitAt(t, tree.Dir(), "config", "author.email", "stack@example.invalid")
 	gitAt(t, tree.Dir(), "commit", "-q", "--allow-empty", "-m",
 		"two\n\njm/0badf00d")
 	gitAt(t, tree.Dir(), "commit", "-q", "--allow-empty", "-m", "three")

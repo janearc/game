@@ -26,7 +26,8 @@ and release.
 
 Working: game check formats Go files in place, runs vet and tests, and can
 write evidence. game test -- ARGS runs go test in the shared tests lane;
-words after -- belong to the child. game lint applies configured rules.
+words after -- belong to the child. game lint applies configured rules;
+--since REV, here and on game sweep, checks only files changed since REV.
 game run NAME -- ARGS runs a configured command, which may have side effects.
 game run --measure DIR NAME records elapsed and child CPU time, not GPU or
 cost. Coordinate expensive work and do not assume lane facts limit other
@@ -58,6 +59,8 @@ replaces or adds LICENSE.txt in that tree. Normally it makes one new commit
 with the dist's main as parent when present, without publishing the road's
 individual commits. If dist's main already has that tree, it reuses main.
 Preparation can install a pre-push hook, format files and write evidence.
+Release preparation uses Go's package test cache. Use --fresh when tests
+read inputs Go cannot track, such as services or files outside the module.
 
 Game sweeps the release tree for configured never-words, the author's name,
 setting values, and patterns such as session material, machine paths, UUIDs

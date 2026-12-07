@@ -62,7 +62,7 @@ func TestTimeoutReachesTests(t *testing.T) {
 	t.Parallel()
 	stand := &asked{}
 	err := tests(cleaned(t, "root", nil).Dir(), dotted(t, "timeout 30m"),
-		stand.run, &bytes.Buffer{}, false)
+		stand.run, &bytes.Buffer{}, false, false)
 	want := []string{"root: go test -timeout=30m0s ./..."}
 	if err != nil || !reflect.DeepEqual(stand.said, want) {
 		t.Errorf("%v: asked %q, want %q", err, stand.said, want)

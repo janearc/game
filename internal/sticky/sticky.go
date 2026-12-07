@@ -54,10 +54,6 @@ func Stuck(dir string) (string, bool, error) {
 	return strings.TrimSpace(string(body)), true, nil
 }
 
-// shaAndRef is the words of one ls-remote line, as git has defined it:
-// the commit and the ref.
-const shaAndRef = 2
-
 // holder finds the claimant for a road across all branches. the baton
 // is per repo, not per branch. any branch's Claim answers the question.
 // a branch the road lists but will not give is an error, not an empty
@@ -69,28 +65,53 @@ func holder(here repo.Repo, road string) (*Claim, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Fetch the advertised object IDs together, so every inspection uses
+	// the exact tip we saw even if a branch moves during the fetch.
+	branches := map[string]string{}
+	var tips []string
 	for _, line := range strings.Split(heads, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != shaAndRef {
+		sha, ref, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasPrefix(ref, "refs/heads/") {
 			continue
 		}
-		sha, ref := fields[count.First], fields[count.Next(count.First)]
-		if _, err := here.Git("fetch", "-q", "--", road, ref); err != nil {
-			return nil, fmt.Errorf(
-				"%s lists %s but will not give it: %w",
-				road, ref, err,
-			)
+		if _, seen := branches[sha]; !seen {
+			tips = append(tips, sha)
+			branches[sha] = strings.TrimPrefix(ref, "refs/heads/")
 		}
-		name, err := here.Show("FETCH_HEAD", stickyFile)
-		if err != nil {
-			continue // no Claim on this branch
-		}
-		return &Claim{
-			holder: strings.TrimSpace(name),
-			branch: strings.TrimPrefix(ref, "refs/heads/"),
-			commit: sha,
-		}, nil
 	}
+	if len(tips) == 0 {
+		return nil, nil
+	}
+	if _, err := here.GitIn(strings.Join(tips, "\n")+"\n", "fetch",
+		"--quiet", "--no-tags", "--no-write-fetch-head", "--stdin", "--", road); err != nil {
+		return nil, fmt.Errorf("%s will not give its advertised tips: %w", road, err)
+	}
+	var queries strings.Builder
+	for _, tip := range tips {
+		fmt.Fprintf(&queries, "%s:%s\n", tip, stickyFile)
+	}
+	answer, err := here.GitIn(queries.String(), "cat-file", "--batch-check=%(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(answer, "\n")
+	if len(lines) != len(tips) {
+		return nil, fmt.Errorf("incomplete claim inspection for %s", road)
+	}
+	for i, tip := range tips {
+		if lines[i] == tip+":"+stickyFile+" missing" {
+			continue
+		}
+		if lines[i] != "blob" {
+			return nil, fmt.Errorf("invalid claim on %s", branches[tip])
+		}
+		name, err := here.Show(tip, stickyFile)
+		if err != nil {
+			return nil, err
+		}
+		return &Claim{holder: name, branch: branches[tip], commit: tip}, nil
+	}
+
 	return nil, nil
 }
 

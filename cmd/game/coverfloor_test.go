@@ -138,11 +138,8 @@ func TestGeneratedFileReadsTheStandardHeader(t *testing.T) {
 		t.Errorf("a file with no package clause is generated")
 	}
 	_, perr := goCovered("mode: set\nm/a.go:x.1,2.2 1 0\n")
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	if got := startLine("x.1,2.2"); got != 0 {
-		t.Errorf("a span with no line: %d", got)
+	if perr == nil {
+		t.Error("malformed coverage position accepted")
 	}
 	for name, want := range map[string]bool{"gen.go": true,
 		"late.go": false, "plain.go": false, "near.go": false,

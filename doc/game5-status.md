@@ -58,8 +58,8 @@ with no go.mod there are no go tests, and status says so.
 
 ## what check files
 
-`game check` and a release's fresh check make the keys before the
-tests run, and again after them. a pass is filed only when its key is
+`game check` and a release's check make the keys before the tests run,
+and again after them. a pass is filed only when its key is
 the same both times, so a pass is never filed under the key of bytes
 that were not tested.
 
@@ -222,8 +222,9 @@ skipped anything fails the same way, with one line that says why:
 a check that skipped nothing is as it was. when the tests failed too,
 their error is the one check gives.
 
-a release's checks and verify run fresh, and their pass is a claim, so
-they never take `--stale`: checkFresh ignores it.
+a release asks go about every package, allowing go's test cache to answer.
+`game release TAG --fresh` requests fresh tests; verify also runs fresh.
+neither uses the `--stale` shortcut.
 
 `--stale` trusts the keys, and "what the keys do not see" above is
 its limit: a test that reads a variable or a file outside its package

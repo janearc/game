@@ -226,7 +226,7 @@ func TestReleaseStackFollowsAnInclude(t *testing.T) {
 		block("tools", "", tools.Dir()), block("a", "", member.Dir()))
 	cfg := loadedAs(t, "s", projects, []string{"include tools main"})
 	var out bytes.Buffer
-	err := releaseStack(own, cfg, "v1", "dist", false, &out, testCommit,
+	err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, &out, testCommit,
 		testBuilt)
 	if err != nil || !strings.Contains(out.String(),
 		"stack s v1: 1 members from their dists, prepared ") {
@@ -256,7 +256,7 @@ func TestTheStackVerbsRefuseAnIncludeWithNoRemote(t *testing.T) {
 				&out, lintChild{}.child)
 		},
 		"release stack": func() error {
-			return releaseStack(own, cfg, "v1", "dist", false, &out,
+			return releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, &out,
 				testCommit, testBuilt)
 		},
 		"patch": func() error {

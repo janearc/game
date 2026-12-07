@@ -188,7 +188,7 @@ func TestABareAgainDoesNotRunTheTimeouts(t *testing.T) {
 	key := keys.Key{Package: "ex.com/m/a", Sum: "ab"}
 	for mutant, state := range map[string]string{"01": "survived",
 		"02": "timed out", "03": "killed"} {
-		err := store.PutOutcome(evidence.Outcome{Package: key.Package,
+		_, err := store.FileOutcome(evidence.Outcome{Package: key.Package,
 			Sum: key.Sum, Mutant: mutant, Name: "n" + mutant,
 			State: state})
 		if err != nil {

@@ -128,3 +128,12 @@ func TestGoCoveredRefusesWhatItCannotRead(t *testing.T) {
 		}
 	}
 }
+
+func goCovered(text string) ([]covered, error) { return readCoverage(strings.NewReader(text)) }
+
+func TestConflictingBlockCountsRefuseCoverage(t *testing.T) {
+	_, err := goCovered("mode: set\nm/p.go:1.1,1.5 3 1\nm/p.go:1.1,1.5 1 0\n")
+	if !errors.Is(err, errProfile) {
+		t.Fatalf("conflicting block counts: %v", err)
+	}
+}

@@ -24,7 +24,7 @@ func releaseStack(
 	cfg config.Config,
 	tag string,
 	from string,
-	mean bool,
+	ask releaseCheckAsk,
 	out io.Writer,
 	gameCommit, gameBuilt string,
 ) error {
@@ -56,14 +56,14 @@ func releaseStack(
 	if err := belowRead(here, opts, out); err != nil {
 		return err
 	}
-	if err := releaseChecks(here, cfg, mean, run, out); err != nil {
+	if err := releaseChecks(here, cfg, ask, nil, out); err != nil {
 		return err
 	}
 	if err := releaseStillAt(here, source); err != nil {
 		return err
 	}
 	// a stack keeps each member's licence; none is laid over it
-	by := lintOfTheAssembly{here: here, cfg: cfg, mean: mean, out: out}
+	by := lintOfTheAssembly{here: here, cfg: cfg, ask: ask, out: out}
 	opts = opts.Licensed("").Qualifying(by.Qualify)
 	// the includes are read last, from their remotes, once the checks
 	// that need no network have passed
@@ -87,7 +87,7 @@ func releaseStack(
 type lintOfTheAssembly struct {
 	here repo.Repo
 	cfg  config.Config
-	mean bool
+	ask  releaseCheckAsk
 	out  io.Writer
 }
 
@@ -95,12 +95,12 @@ type lintOfTheAssembly struct {
 // it vets and tests every go module of the assembly.
 func (by lintOfTheAssembly) Qualify(assembled release.Stacked) error {
 	err := stackLint(by.here, by.cfg, assembled.Commit(), assembled.Games(),
-		by.mean, by.out)
+		by.ask.mean, by.out)
 	if err != nil {
 		return err
 	}
 	return stackBuilds(by.here, by.cfg, run, by.out, assembled.Commit(),
-		assembled.Modules())
+		assembled.Modules(), by.ask.fresh)
 }
 
 // remotesFrom is the remote of each project, from its road or from its

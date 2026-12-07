@@ -540,6 +540,55 @@ func (rules Lint) Run(here repo.Repo) ([]Finding, error) {
 		return nil, err
 	}
 	defer root.Close()
+	out, err := rules.eachFile(root, here, files)
+	if err != nil {
+		return nil, err
+	}
+	hasGo, err := goProject(root, files)
+	if err != nil {
+		return nil, err
+	}
+	if hasGo {
+		out = append(out, staticcheck(here.Dir(), wholeTree)...)
+	}
+	return rules.kept(out), nil
+}
+
+// RunSince is Run for the files added or modified between rev and HEAD,
+// as git diff names them, and no others: a file deleted since rev is not
+// linted, and the rules that read a file read only those files.
+//
+// staticcheck, which reads a package, runs on the packages that hold a
+// changed go file and on no other. the skip and allow rules apply as
+// they do to Run. a rev git cannot find is refused by name.
+func (rules Lint) RunSince(here repo.Repo, rev string) ([]Finding, error) {
+	changed, err := here.Changed(rev, "HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("lint --since: %w", err)
+	}
+	files := slices.DeleteFunc(changed, func(file string) bool {
+		return !listable(file)
+	})
+	root, err := os.OpenRoot(here.Dir())
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	out, err := rules.eachFile(root, here, files)
+	if err != nil {
+		return nil, err
+	}
+	if packages := packagesOf(files); len(packages) > count.Nothing {
+		out = append(out, staticcheck(here.Dir(), packages...)...)
+	}
+	return rules.kept(out), nil
+}
+
+// eachFile lints each of the files, from the tree's root, that the
+// rules do not skip, and gives the findings in the order of the files.
+func (rules Lint) eachFile(
+	root *os.Root, here repo.Repo, files []string,
+) ([]Finding, error) {
 	var out []Finding
 	for _, rel := range files {
 		if testy(rel) && !rules.tests || rules.skipped(rel) {
@@ -552,14 +601,46 @@ func (rules Lint) Run(here repo.Repo) ([]Finding, error) {
 		}
 		out = append(out, found...)
 	}
-	hasGo, err := goProject(root, files)
-	if err != nil {
-		return nil, err
+	return out, nil
+}
+
+// wholeTree is the pattern that has staticcheck read every package.
+const wholeTree = "./..."
+
+// packagesOf is the staticcheck patterns for the packages that hold a
+// go file among files, each once, in order. a directory the go tool
+// leaves out of ./..., one named for a dot or an underscore, or vendor,
+// is left out here as well.
+func packagesOf(files []string) []string {
+	var out []string
+	for _, file := range files {
+		dir := filepath.ToSlash(filepath.Dir(file))
+		if !strings.HasSuffix(file, ".go") || unbuilt(dir) {
+			continue
+		}
+		pattern := "./" + dir
+		if dir == "." {
+			pattern = "."
+		}
+		if !slices.Contains(out, pattern) {
+			out = append(out, pattern)
+		}
 	}
-	if hasGo {
-		out = append(out, staticcheck(here.Dir())...)
+	slices.Sort(out)
+	return out
+}
+
+// unbuilt is whether a directory, from the tree's root with slashes, is
+// one ./... does not enter: a part of its path begins with a dot or an
+// underscore, or is vendor. the root, ".", is entered.
+func unbuilt(dir string) bool {
+	if dir == "." {
+		return false
 	}
-	return rules.kept(out), nil
+	return slices.ContainsFunc(strings.Split(dir, "/"), func(part string) bool {
+		return strings.HasPrefix(part, ".") ||
+			strings.HasPrefix(part, "_") || part == "vendor"
+	})
 }
 
 // goProject checks the listing first, then walks only if it found no Go
@@ -642,9 +723,10 @@ func exempt(src []byte, found []Finding) []Finding {
 	return out
 }
 
-// staticcheck runs staticcheck over the tree and keeps its findings.
-// A failure to run or analyze is itself a finding.
-func staticcheck(dir string) []Finding {
+// staticcheck runs staticcheck over the packages the patterns name, in
+// dir, and keeps its findings. A failure to run or analyze is itself a
+// finding.
+func staticcheck(dir string, patterns ...string) []Finding {
 	sc := Tool("staticcheck")
 	if sc == "" {
 		return []Finding{{
@@ -655,7 +737,7 @@ func staticcheck(dir string) []Finding {
 				"staticcheck@latest",
 		}}
 	}
-	cmd := exec.Command(sc, "./...")
+	cmd := exec.Command(sc, patterns...)
 	cmd.Dir = dir
 	said, err := cmd.CombinedOutput()
 	return staticcheckFindings(string(said), err)
@@ -1240,13 +1322,18 @@ func tracked(here repo.Repo) ([]string, error) {
 	}
 	var out []string
 	for _, file := range strings.Split(listed, "\x00") {
-		if file == "" || strings.HasPrefix(file, "testdata/") ||
-			strings.Contains(file, "/testdata/") {
-			continue
+		if listable(file) {
+			out = append(out, file)
 		}
-		out = append(out, file)
 	}
 	return out, nil
+}
+
+// listable is whether a name from a git listing is one to lint: it is
+// not empty, and not under testdata.
+func listable(file string) bool {
+	return file != "" && !strings.HasPrefix(file, "testdata/") &&
+		!strings.Contains(file, "/testdata/")
 }
 
 // walked lists every file under dir, skipping what a repo would ignore.

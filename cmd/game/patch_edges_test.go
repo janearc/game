@@ -93,6 +93,7 @@ func TestPatchSaysWhatLandedAndWhatHadNone(t *testing.T) {
 		said, left string
 	}{
 		{nil, "patch m: 01.patch lands\n", "a\nB\nc\n"},
+		{[]string{"--check-applicability"}, "patch m: 01.patch would land\n", "a\nb\nc\n"},
 		{[]string{"--dry"}, "patch m: 01.patch would land\n", "a\nb\nc\n"},
 		{[]string{"--from", "road"}, "patch m: 01.patch lands\n",
 			"a\nB\nc\n"},

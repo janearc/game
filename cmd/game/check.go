@@ -64,10 +64,14 @@ type coverAsk struct {
 	// asked for and no floor is set, for a caller that reads it.
 	measure bool
 	// stale runs only the packages whose tests need running. a fresh
-	// check ignores it: its pass is a claim.
+	// check ignores it.
 	stale bool
 	// live reports progress for an interactive command.
 	live bool
+	// seal, when set, asks for the fingerprint's run: measured, the
+	// packages with a current sealed entry not run, and what was said
+	// and found kept in it for the release's fingerprint.
+	seal *sealing
 }
 
 // coverWanted is the reports the call asks for. --html implies --cover.
@@ -82,20 +86,13 @@ func coverWanted(call pzm.Call) coverAsk {
 func checkVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	ask := coverWanted(call)
 	ask.live = true
-	return checkWith(here, cfg, run, call.Out(), ask)
+	return checkWith(here, cfg, nil, call.Out(), ask)
 }
 
 // check is checkWith with no report asked for.
 func check(here repo.Repo, cfg config.Config, by runner,
 	out io.Writer) error {
 	return checkWith(here, cfg, by, out, coverAsk{})
-}
-
-// checkFresh is check with the tests run fresh, for a release's checks
-// and verify, whose pass is a claim.
-func checkFresh(here repo.Repo, cfg config.Config, by runner,
-	out io.Writer) error {
-	return checkWith(here, cfg, by, out, coverAsk{fresh: true})
 }
 
 // checkWith passes when the pre-build target passes, gofmt has nothing to
@@ -145,8 +142,9 @@ func checkWith(here repo.Repo, cfg config.Config, by runner,
 func checkInLane(here repo.Repo, cfg config.Config, by runner,
 	out io.Writer, ask coverAsk) error {
 	done := checkProgress(out, ask.live, "formatting")
-	gofmt := gofmtFor(here.Dir(), by, os.Stderr)
-	said, err := by(here.Dir(), gofmt, "-l", "-w", ".")
+	command := by.command()
+	gofmt := gofmtFor(here.Dir(), command, os.Stderr)
+	said, err := command(here.Dir(), gofmt, "-l", "-w", ".")
 	done()
 	if err != nil {
 		return err
@@ -156,7 +154,7 @@ func checkInLane(here repo.Repo, cfg config.Config, by runner,
 			strings.ReplaceAll(changed, "\n", " "))
 	}
 	done = checkProgress(out, ask.live, "vetting")
-	_, err = by(here.Dir(), "go", "vet", "./...")
+	_, err = command(here.Dir(), "go", "vet", "./...")
 	done()
 	if err != nil {
 		return err
@@ -168,7 +166,7 @@ func checkInLane(here repo.Repo, cfg config.Config, by runner,
 	if err != nil {
 		return err
 	}
-	return coverStep(here.Dir(), cfg, by, out, measured, ask)
+	return coverStep(here.Dir(), cfg, command, out, measured, ask)
 }
 
 // testedAndFiled keys the packages, runs the tests, and files what they
@@ -178,9 +176,11 @@ func testedAndFiled(dir string, cfg config.Config, by runner,
 	done := checkProgress(out, ask.live, "recording test inputs")
 	pending := beforeTests(dir, cfg, by, measured, errs)
 	done()
-	err := testsFor(dir, cfg, by, out, testRun{
-		measured: measured, fresh: ask.fresh, heard: pending.hear,
-		listed: staleLister(dir, cfg, pending, out, ask), live: ask.live})
+	err := ranOrSealed(dir, cfg, by.command(), out, errs, testRun{
+		measured: measured, fresh: ask.fresh,
+		heard:  heardBy(pending, ask.seal),
+		listed: staleLister(dir, cfg, pending, out, ask),
+		live:   ask.live}, pending, ask.seal)
 	done = checkProgress(out, ask.live, "recording test results")
 	pending.file(time.Now(), errs)
 	done()
@@ -280,12 +280,11 @@ func (group testGroup) command(measured, fresh bool) (string, []string) {
 // each property.
 //
 // when measured, each group keeps a cover profile, and when all pass the
-// profiles are merged into goProfile. -count=1 is not given: go caches a
-// run with -coverprofile and writes the profile again from the cache, so
-// a cached pass costs nothing.
+// profiles are merged into goProfile. go caches a run with -coverprofile
+// and writes the profile again from the cache. fresh runs use -count=1.
 func tests(dir string, cfg config.Config, by runner, out io.Writer,
-	measured bool) error {
-	return testsFor(dir, cfg, by, out, testRun{measured: measured,
+	measured, fresh bool) error {
+	return testsFor(dir, cfg, by, out, testRun{measured: measured, fresh: fresh,
 		heard: func(string) {}})
 }
 
@@ -300,9 +299,8 @@ type testRun struct {
 	listed lister
 }
 
-// testsFor is tests, run fresh with -count=1 when fresh, as a release's
-// check and verify do: their pass is a claim, never a cached one. heard
-// is given what each go test said, failed or not.
+// testsFor asks go to test each package. when fresh, -count=1 forces
+// execution. heard is given what each go test said, failed or not.
 func testsFor(dir string, cfg config.Config, by runner, out io.Writer,
 	run testRun) error {
 	measured, fresh := run.measured, run.fresh

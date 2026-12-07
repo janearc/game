@@ -35,7 +35,7 @@ func TestAKillCannotLandOverASurvivorInARace(t *testing.T) {
 			go func() {
 				defer group.Done()
 				made := outcomeOf(mutant, filing.state)
-				if err := filing.store.PutOutcome(made); err != nil {
+				if _, err := filing.store.FileOutcome(made); err != nil {
 					t.Error(err)
 				}
 			}()
@@ -58,7 +58,7 @@ func TestAReusedSurvivorIsNotReplacedByAKillFromAnotherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { other.Close() })
-	if err := one.PutOutcome(outcomeOf(mutantOne, "survived")); err != nil {
+	if _, err := one.FileOutcome(outcomeOf(mutantOne, "survived")); err != nil {
 		t.Fatal(err)
 	}
 	written, err := other.FileOutcome(outcomeOf(mutantOne, "killed"))
@@ -79,7 +79,7 @@ func TestAllOutcomesAreGivenUnderEveryKey(t *testing.T) {
 	for _, sum := range []string{sumOne, sumTwo} {
 		made := outcomeOf(mutantOne, "killed")
 		made.Sum = sum
-		if err := store.PutOutcome(made); err != nil {
+		if _, err := store.FileOutcome(made); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,5 +115,30 @@ func TestAnUnkeyedOutcomeIsKeptInTheRunsFile(t *testing.T) {
 	}
 	if err := store.AppendUnkeyed("../x", "no"); err == nil {
 		t.Error("a stamp that leaves the folder was taken")
+	}
+}
+
+func TestConcurrentPromotionsKeepSurvivor(t *testing.T) {
+	store, _ := open(t)
+	for i := range 100 {
+		id := fmt.Sprintf("%04x", i)
+		if _, err := store.FileOutcome(outcomeOf(id, "broken")); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		for _, state := range []string{"killed", "survived"} {
+			go func() { <-start; _, err := store.FileOutcome(outcomeOf(id, state)); errs <- err }()
+		}
+		close(start)
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, ok, err := store.GetOutcome(pkgA, sumOne, id)
+		if err != nil || !ok || got.State != "survived" {
+			t.Fatalf("round %d: %+v %v", i, got, err)
+		}
 	}
 }

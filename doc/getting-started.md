@@ -79,7 +79,9 @@ game with your list, build from a clone:
 if you are using game that can't tell you its provenance (it will say "dirty,"
 you should probably try to figure out why, and build a fresh copy).
 
-install copies the running binary to `~/.local/bin/game`. put that directory
+In Game’s module, or outside a Go module, install copies the running
+binary to `~/.local/bin/game`. In another Go module it copies the built
+commands under `bin/` for each `cmd/NAME`. Put the installation directory
 on your PATH. `GAME_INSTALL_DIR` sets another default; `--dir` takes priority.
 the first `go build` is unstamped. `bin/game build` stamps the binary and
 bakes the configured never-words into it. with no list, a fresh tree builds
@@ -237,8 +239,8 @@ results are still used.
 
 ## holding the machine's processors: gomaxprocs
 
-a `gomaxprocs N` line in your config sets the most processors that
-anything game starts may use:
+a `gomaxprocs N` line in your config sets the Go runtime’s processor limit for Game
+and its Go children. Other programs may use more processors.
 
     gomaxprocs 2
 

@@ -7,8 +7,10 @@ package main
 // involved: the point is what go caches.
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,5 +132,71 @@ func TestWithoutTheLinkFlagGoGivesBackTheOldCount(t *testing.T) {
 		if !cached(second) || !strings.Contains(second, "init: \"10\"") {
 			t.Errorf("unlinked: at 500 go said:\n%s", second)
 		}
+	}
+}
+
+// A cached package still supplies the cover profile release checks against
+// the floor. An environment change the test reads invalidates the pass.
+func TestReleaseReusesGoResultsOnlyWhenGoAcceptsThem(t *testing.T) {
+	needGo(t)
+	path := os.Getenv("PATH")
+	tools := standTools(t, "staticcheck")
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+path)
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOCACHE", t.TempDir())
+	t.Setenv("CACHE_PROBE", "good")
+	const source = "package example\n\nfunc Value() string { return \"good\" }\n"
+	work := cleaned(t, "release-cache", map[string]string{
+		"go.mod":    "module example.test/releasecache\n\ngo 1.21\n",
+		"README.md": "original\n",
+		"value.go":  source,
+		"value_test.go": `package example
+
+import (
+	"os"
+	"testing"
+)
+
+func TestValue(t *testing.T) {
+	if got, want := Value(), os.Getenv("CACHE_PROBE"); got != want {
+		t.Fatalf("Value() = %q, want %q", got, want)
+	}
+}
+`,
+	})
+	cfg := dotted(t, "cover 100")
+	var out bytes.Buffer
+	if err := check(work, cfg, run, &out); err != nil {
+		t.Fatalf("initial check: %v\n%s", err, &out)
+	}
+	for _, step := range []struct {
+		name, file, content string
+		fresh, wantCache    bool
+	}{
+		{name: "doc edit", file: "README.md", content: "edited\n", wantCache: true},
+		{name: "comment edit", file: "value.go", content: source + "\n// trailing comment\n", wantCache: true},
+		{name: "requested execution", fresh: true},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			if step.file != "" {
+				write(t, work.Path(step.file), step.content)
+			}
+			out.Reset()
+			err := releaseChecks(work, cfg, releaseCheckAsk{fresh: step.fresh}, run, &out)
+			if err != nil || cached(out.String()) != step.wantCache {
+				t.Fatalf("want cache %t, got %v\n%s", step.wantCache, err, &out)
+			}
+			if _, err := os.Stat(filepath.Join(work.Dir(), goProfile)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	t.Setenv("CACHE_PROBE", "changed")
+	out.Reset()
+	err := releaseChecks(work, cfg, releaseCheckAsk{}, run, &out)
+	if err == nil || !strings.Contains(out.String(), `want "changed"`) {
+		t.Fatalf("changed input must fail the test, got %v\n%s", err, &out)
 	}
 }

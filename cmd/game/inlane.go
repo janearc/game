@@ -20,23 +20,27 @@ import (
 // in the folder game was started in, holding a lane of that queue to its
 // end. While it waits it is told where it stands, as a check is. Its
 // output is the command's, and so is its exit code.
-func laneVerb(_ repo.Repo, _ config.Config, call pzm.Call) error {
+//
+// The queues are those the config knows: game's own and those its lane
+// lines add.
+func laneVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 	kind, command, said := verbWord(call.Args())
+	known := lanesOf(cfg)
+	names := strings.Join(known.names(), ", ")
 	if !said || count.None(len(command)) {
 		return fmt.Errorf("lane wants a queue and a command: game "+
-			"lane QUEUE -- COMMAND [ARGS...]; the queues are %s",
-			strings.Join(laneKinds, ", "))
+			"lane QUEUE -- COMMAND [ARGS...]; the queues are %s", names)
 	}
-	if !slices.Contains(laneKinds, kind) {
+	if !slices.Contains(known.names(), kind) {
 		return fmt.Errorf("%q is no queue; the queues are %s", kind,
-			strings.Join(laneKinds, ", "))
+			names)
 	}
 	here := cwd()
 	if call.On("priority") {
-		return inPriorityLane(here, kind, command)
+		return inPriorityLane(here, known, kind, command)
 	}
 	run := lanes.Commanding(here, strings.Join(command, " "))
-	return inLanes(here, []string{kind}, run, command)
+	return inLanes(here, known, []string{kind}, run, command)
 }
 
 // testVerb is game test [-- ARGS...]: go test with go test's own
@@ -45,11 +49,10 @@ func laneVerb(_ repo.Repo, _ config.Config, call pzm.Call) error {
 // Its output is go test's, and so is its exit code.
 func testVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 	here := cwd()
-	packages := testPackages(call.Args(), config.Module(here))
-	kinds := testLanes(here, cfg, packages)
+	kinds := testLanes(here, cfg, call.Args())
 	command := append([]string{"go", "test"},
 		timed(call.Args(), cfg.Timeout())...)
-	return inLanes(here, kinds, lanes.Of(here), command)
+	return inLanes(here, lanesOf(cfg), kinds, lanes.Of(here), command)
 }
 
 // argsEnd is go test's word after which the rest goes to the test binary,
@@ -80,10 +83,10 @@ func timed(args []string, limit time.Duration) []string {
 // inLanes runs the command in dir holding a lane of each kind, taken in
 // the order given and let go after it ends. A command that fails exits
 // game with its own code, once the lanes are let go; one that could not
-// start is the error.
-func inLanes(dir string, kinds []string, run lanes.Run,
+// start is the error. The lanes known give each queue its most.
+func inLanes(dir string, known laneSet, kinds []string, run lanes.Run,
 	command []string) error {
-	held, err := takeLanes(kinds, run)
+	held, err := takeLanes(known, kinds, run)
 	if err != nil {
 		return err
 	}

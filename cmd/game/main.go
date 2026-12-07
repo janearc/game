@@ -91,9 +91,13 @@
 //	                              what cgo holds
 //	game clean [--cache]          go clean, and bin/ away; --cache also
 //	                              forgets go's build and test caches
-//	game lint [--look]            the rules in your config's `lint`
+//	game lint [--look] [--since REV]
+//	                              the rules in your config's `lint`
 //	                              lines. wide code and shouting are
-//	                              counted, and --look lists them
+//	                              counted, and --look lists them.
+//	                              --since REV lints only the files added
+//	                              or modified between REV and HEAD, and
+//	                              staticcheck only their packages
 //	game harden                   Go source and modules, held to the
 //	                              hardened default
 //	game trees                    the road and the dist for this project
@@ -109,9 +113,10 @@
 //	game sticky                   fast-forwards this branch to the road's
 //	                              tip; every build after does the same
 //	game unstick                  releases the claim and pushes that
-//	game release TAG [--i-mean-it]
-//	                              runs every check, needs zero lint
-//	                              findings, then makes one flat commit
+//	game release TAG [--i-mean-it] [--fresh]
+//	                              checks the release, reusing Go test
+//	                              results unless --fresh, then makes one
+//	                              flat commit
 //	                              that never has a TODO or REMAINING
 //	                              file, however named or deep
 //	game release diff TAG         what that commit would publish
@@ -129,8 +134,10 @@
 //	game run NAME -- ARGS...      game's words end at the --. ARGS go,
 //	                              as typed, after the configured ones
 //	                              of the run's last step only
-//	game sweep [REV]              checks the tree at a revision (default
-//	                              HEAD) for what must not ship
+//	game sweep [REV] [--since S]  checks the tree at a revision (default
+//	                              HEAD) for what must not ship. --since S
+//	                              reads only the files added or modified
+//	                              between S and that revision
 //
 // settings come from your ~/.config/game/config first, then from .game
 // in the repository, one setting per line. the never-words list, the
@@ -308,24 +315,6 @@ func settle(cfg config.Config, word string, errs io.Writer) error {
 	return nil
 }
 
-// ignoringWords is a verb that runs whatever words it was given.
-type ignoringWords struct {
-	do func(repo.Repo, config.Config, io.Writer) error
-}
-
-// run does the verb on the call's output and ignores the words.
-func (ignoring ignoringWords) run(here repo.Repo, cfg config.Config,
-	call pzm.Call) error {
-	return ignoring.do(here, cfg, call.Out())
-}
-
-// withoutWords is a verb that ignores any given words.
-func withoutWords(
-	do func(repo.Repo, config.Config, io.Writer) error,
-) verb {
-	return ignoringWords{do: do}.run
-}
-
 // refusingWords is a verb that takes no words: any word is refused, and
 // the refusal says what the verb does.
 type refusingWords struct {
@@ -351,11 +340,14 @@ func bareVerb(
 	return refusingWords{name: name, about: about, do: do}.run
 }
 
-// mutantsVerb is game mutants: Go, by game's own mutator.
+// mutantsVerb selects the engine for game mutants.
 func mutantsVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	told, err := mutantsAsked(call)
 	if err != nil {
 		return err
+	}
+	if told.engine == gomutantsEngine {
+		return mutateWithGomutants(here.Dir(), lanesOf(cfg), told, call.Out())
 	}
 	return mutate(here, cfg, told, call)
 }
@@ -372,12 +364,11 @@ func run(dir, name string, args ...string) (string, error) {
 		if msg == "" {
 			msg = strings.TrimSpace(out.String())
 		}
-		return out.String(), fmt.Errorf(
-			"%s %s: %s",
-			name,
-			strings.Join(args, " "),
-			msg,
-		)
+		command := strings.TrimSpace(name + " " + strings.Join(args, " "))
+		if msg == "" {
+			return out.String(), fmt.Errorf("%s: %w", command, err)
+		}
+		return out.String(), fmt.Errorf("%s: %w: %s", command, err, msg)
 	}
 	return out.String(), nil
 }

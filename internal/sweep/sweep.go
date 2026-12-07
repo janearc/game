@@ -248,12 +248,7 @@ func TreeAndExcept(
 	exact []string,
 	exclude ...string,
 ) ([]Hit, error) {
-	sweeping := &sweeping{never: never, author: author, allow: allow}
-	if author != "" {
-		sweeping.authorRe = regexp.MustCompile(
-			`(?i)\b` + regexp.QuoteMeta(author) + `\b`,
-		)
-	}
+	sweeping := newSweeping(never, author, allow)
 	if visit == nil {
 		if err := here.BlobsExcept(rev, exclude, exact, sweeping.file); err != nil {
 			return nil, err
@@ -279,6 +274,30 @@ func TreeAndExcept(
 	return sweeping.hits, nil
 }
 
+// TreeNamed sweeps the tree at rev as TreeAndExcept does, the same
+// patterns and the same exceptions, but reads only the files named. a
+// name the tree at rev does not hold is passed over, and an empty list
+// sweeps nothing.
+//
+// game sweep --since names the files changed since a revision.
+func TreeNamed(
+	here repo.Repo,
+	rev string,
+	named []string,
+	never Never,
+	author string,
+	allow map[string][]string,
+	exact []string,
+	exclude ...string,
+) ([]Hit, error) {
+	sweeping := newSweeping(never, author, allow)
+	err := here.BlobsNamed(rev, named, exclude, exact, sweeping.file)
+	if err != nil {
+		return nil, err
+	}
+	return sweeping.hits, nil
+}
+
 // sweeping is one sweep of a tree: what it is held to, and what it has
 // found so far.
 type sweeping struct {
@@ -287,6 +306,20 @@ type sweeping struct {
 	authorRe *regexp.Regexp
 	allow    map[string][]string
 	hits     []Hit
+}
+
+// newSweeping is a sweep that has found nothing yet, with the author's
+// name made into the pattern that finds it.
+func newSweeping(
+	never Never, author string, allow map[string][]string,
+) *sweeping {
+	sweep := &sweeping{never: never, author: author, allow: allow}
+	if author != "" {
+		sweep.authorRe = regexp.MustCompile(
+			`(?i)\b` + regexp.QuoteMeta(author) + `\b`,
+		)
+	}
+	return sweep
 }
 
 // file sweeps one file's name and its body. The body is read as bytes.

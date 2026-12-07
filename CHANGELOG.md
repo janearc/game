@@ -1,5 +1,25 @@
 # changelog
 
+## v0.5.5 6 dec
+
+- Use Puzzlemouth v0.1.5 for legacy flag spellings, the bare `who` alias,
+  and optional `mutants --again` values. Required option values and words
+  after the option delimiter retain their original spelling.
+
+- `game mutants --engine gomutants` selects the pinned external engine.
+  Each invocation runs one engine. Game remains the default during
+  the [comparison](doc/game5-mutants.md#engines).
+
+- feat: process sampler
+- feat: ml/training queue ("lane")
+- feat: balanced gpu lane sharing
+- feat: `lane NAME [MOST]` in your game config adds a lane, or changes
+  the most of one of game's own; `game lanes` also shows a lane folder
+  in the cache that your config does not name
+- feat: `game lint --since REV` and `game sweep --since REV` check only the
+  files added or modified since REV; lint runs staticcheck only on their
+  packages
+
 ## v0.5.4 27 nov
 
 - fix: sweep incorrectly flagged http

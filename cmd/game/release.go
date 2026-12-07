@@ -13,6 +13,7 @@ import (
 
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/fingerprint"
 	"github.com/janearc/game/internal/lint"
 	"github.com/janearc/game/internal/release"
 	"github.com/janearc/game/internal/repo"
@@ -33,13 +34,13 @@ func releaseVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	if err := releaseFlagsFit(form, call); err != nil {
 		return err
 	}
-	mean := call.On("i-mean-it")
+	ask := releaseCheckAsk{mean: call.On("i-mean-it"), fresh: call.On("fresh")}
 	ways := pushWays{publish: call.On("publish"), sign: call.On("sign"),
 		pr: call.On("pr")}
 	from := valueOr(call, "from", "dist")
 	switch form {
 	case "stack":
-		return releaseStack(here, cfg, tag, from, mean, call.Out(),
+		return releaseStack(here, cfg, tag, from, ask, call.Out(),
 			build, built)
 	case "diff":
 		return releaseDiff(here, cfg, tag, neverWords(), call.Out())
@@ -47,14 +48,14 @@ func releaseVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 		return releasePush(here, cfg, tag, ways, call.Out(), build,
 			built)
 	}
-	return releasePrepare(here, cfg, tag, mean, call.Out(), build, built)
+	return releasePrepare(here, cfg, tag, ask, call.Out(), build, built)
 }
 
 // releaseFlags are the flags each form of release takes. a flag the form
 // does not take is refused.
 var releaseFlags = map[string][]string{
-	"":      {"i-mean-it"},
-	"stack": {"from", "i-mean-it"},
+	"":      {"i-mean-it", "fresh"},
+	"stack": {"from", "i-mean-it", "fresh"},
 	"push":  {"publish", "sign", "pr"},
 	"diff":  nil,
 }
@@ -62,13 +63,13 @@ var releaseFlags = map[string][]string{
 // releaseFlagNames are the flags release has, in the order they are
 // checked.
 var releaseFlagNames = []string{"i-mean-it", "from", "publish", "sign",
-	"pr"}
+	"pr", "fresh"}
 
 // releaseFlagsFit refuses a flag that the form of release does not take.
 func releaseFlagsFit(form string, call pzm.Call) error {
 	given := map[string]bool{"i-mean-it": call.On("i-mean-it"),
 		"from": call.Given("from"), "publish": call.On("publish"),
-		"sign": call.On("sign"), "pr": call.On("pr")}
+		"sign": call.On("sign"), "pr": call.On("pr"), "fresh": call.On("fresh")}
 	for _, name := range releaseFlagNames {
 		if !given[name] {
 			continue
@@ -255,15 +256,30 @@ func releaseOptions(name, dist, tag string, cfg config.Config) release.Options {
 	return asked.Licensed(cfg.License())
 }
 
+// releaseCheckAsk controls the release check gates.
+type releaseCheckAsk struct {
+	mean, fresh bool
+	// seal, when set, is the fingerprint's run: see coverAsk.
+	seal *sealing
+}
+
 // releaseChecks is what a release passes before a commit is cut. every
 // needed setting is set, the lint is at zero unless meant, go's own
 // checks pass where there is a module, and the test targets pass.
 //
+// go decides whether it can reuse a package test result unless fresh
+// tests were requested.
+//
+// the tests run with coverage, with the go test words game check --cover
+// gives them, so go keeps one result for both and a release after a
+// check that passed runs nothing again. the release's fingerprint is
+// made of that run.
+//
 // with lint harden in the .game, the layers beyond the source rules
 // run last, over binaries freshly built, and their findings refuse the
 // release as the lint's do, unless meant.
-func releaseChecks(here repo.Repo, cfg config.Config, mean bool, by runner,
-	out io.Writer) error {
+func releaseChecks(here repo.Repo, cfg config.Config, ask releaseCheckAsk,
+	by runner, out io.Writer) error {
 	if err := needsSet(cfg, out); err != nil {
 		return err
 	}
@@ -271,11 +287,12 @@ func releaseChecks(here repo.Repo, cfg config.Config, mean bool, by runner,
 	if err != nil {
 		return err
 	}
-	if err := lintClean(here, rules, mean, out); err != nil {
+	if err := lintClean(here, rules, ask.mean, out); err != nil {
 		return err
 	}
 	if hasGoMod(here) {
-		if err := checkFresh(here, cfg, by, out); err != nil {
+		measured := releaseCover(ask)
+		if err := checkWith(here, cfg, by, out, measured); err != nil {
 			return err
 		}
 	}
@@ -291,11 +308,17 @@ func releaseChecks(here repo.Repo, cfg config.Config, mean bool, by runner,
 	if !rules.Harden() {
 		return nil
 	}
-	beyond, err := hardenBuilt(here, cfg, by, out)
+	beyond, err := hardenBuilt(here, cfg, by.command(), out)
 	if err != nil {
 		return err
 	}
-	return refuseHardened(beyond, mean, out)
+	return refuseHardened(beyond, ask.mean, out)
+}
+
+// releaseCover is the cover ask of a release's tests: measured, as game
+// check --cover measures, with no report, and fresh when asked.
+func releaseCover(ask releaseCheckAsk) coverAsk {
+	return coverAsk{measure: true, fresh: ask.fresh, seal: ask.seal}
 }
 
 // needsSet refuses a release while a needed setting is unset, saying
@@ -379,7 +402,7 @@ func releasePrepare(
 	here repo.Repo,
 	cfg config.Config,
 	tag string,
-	mean bool,
+	ask releaseCheckAsk,
 	out io.Writer,
 	gameCommit, gameBuilt string,
 ) error {
@@ -407,10 +430,11 @@ func releasePrepare(
 	if err := belowRead(here, opts, out); err != nil {
 		return err
 	}
-	if err := releaseChecks(here, cfg, mean, run, out); err != nil {
+	if err := release.Preflight(here, opts); err != nil {
 		return err
 	}
-	if err := releaseStillAt(here, source); err != nil {
+	err = checkedAndFiled(here, cfg, tag, source, ask, out)
+	if err != nil {
 		return err
 	}
 	res, err := release.Prepare(here, opts)
@@ -429,9 +453,27 @@ func releasePrepare(
 	return nil
 }
 
+// checkedAndFiled runs the release's checks, refuses if the commit
+// changed while they ran, and files the fingerprint of the tests they
+// ran, for a tree that is a Go module.
+func checkedAndFiled(here repo.Repo, cfg config.Config, tag, source string,
+	ask releaseCheckAsk, out io.Writer) error {
+	ask.seal = &sealing{}
+	if err := releaseChecks(here, cfg, ask, nil, out); err != nil {
+		return err
+	}
+	if err := releaseStillAt(here, source); err != nil {
+		return err
+	}
+	if !hasGoMod(here) {
+		return nil
+	}
+	return fileFingerprint(here, tag, ask.seal, out)
+}
+
 // releaseSource captures a clean checkout before its checks begin.
 func releaseSource(here repo.Repo) (string, error) {
-	clean, err := here.Clean()
+	clean, err := fingerprint.Clean(here)
 	if err != nil {
 		return "", err
 	}
@@ -798,12 +840,6 @@ func planGuard(here repo.Repo, dist string) (*guardPlan, error) {
 		plan.state = guardRewrite
 	}
 	return plan, nil
-}
-
-// guardScript is the pre-push hook that refuses a push to dist unless it
-// carries the release push's mark.
-func guardScript(dist string) string {
-	return guardScriptTargets(dist, []string{dist})
 }
 
 // guardScriptTargets records the currently resolved URLs and rechecks a

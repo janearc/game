@@ -233,14 +233,14 @@ func TestSyncBuildSaysWhatMoved(t *testing.T) {
 		"a block with no road": cfgFor(t, "ada", "", "dist.git"),
 	} {
 		var out bytes.Buffer
-		if err := syncBuild(two, cfg, &out); err != nil ||
+		if _, err := syncBuild(two, cfg, &out); err != nil ||
 			count.Positive(out.Len()) {
 			t.Errorf("%s: %v, said %q", name, err, out.String())
 		}
 	}
 	cfg := cfgFor(t, "ada", road, "")
 	// the road has no work branch yet, so there is nothing to sync from
-	if err := syncBuild(two, cfg, &bytes.Buffer{}); err == nil {
+	if _, err := syncBuild(two, cfg, &bytes.Buffer{}); err == nil {
 		t.Error("a branch the road lacks was synced")
 	}
 	commitFile(t, one, "more.txt", "more\n", "more")
@@ -249,7 +249,7 @@ func TestSyncBuildSaysWhatMoved(t *testing.T) {
 	}
 	tip := gitAt(t, one.Dir(), "rev-parse", "HEAD")
 	var out bytes.Buffer
-	if err := syncBuild(two, cfg, &out); err != nil {
+	if _, err := syncBuild(two, cfg, &out); err != nil {
 		t.Fatal(err)
 	}
 	if want := "build: updates from " + repo.Short(tip) + " merged\n"; out.String() !=
@@ -257,17 +257,17 @@ func TestSyncBuildSaysWhatMoved(t *testing.T) {
 		t.Errorf("said %q, want %q", out.String(), want)
 	}
 	out.Reset()
-	if err := syncBuild(two, cfg, &out); err != nil ||
+	if _, err := syncBuild(two, cfg, &out); err != nil ||
 		count.Positive(out.Len()) {
 		t.Errorf("nothing moved: %v, said %q", err, out.String())
 	}
 	noRoad := filepath.Join(t.TempDir(), "no.git")
 	nowhere := cfgFor(t, "ada", noRoad, "")
-	if err := syncBuild(two, nowhere, &bytes.Buffer{}); err == nil {
+	if _, err := syncBuild(two, nowhere, &bytes.Buffer{}); err == nil {
 		t.Error("a road that is not there was synced")
 	}
 	unborn := cleaned(t, "unborn", nil)
-	if err := syncBuild(unborn, cfg, &bytes.Buffer{}); err == nil {
+	if _, err := syncBuild(unborn, cfg, &bytes.Buffer{}); err == nil {
 		t.Error("a tree with no branch was synced")
 	}
 }
@@ -346,5 +346,37 @@ func TestBuildBinariesStopsWhenBinCannotBeMade(t *testing.T) {
 	}
 	if len(stand.said) != 0 {
 		t.Fatalf("build ran after bin failed: %v", stand.said)
+	}
+}
+
+func TestStickyBuildDiscoversCommandsAfterSync(t *testing.T) {
+	t.Setenv(unattendedEnv, "")
+	t.Setenv("GOWORK", "off")
+	one, two, road, _ := stickyFixture(t)
+	cfg := cfgFor(t, "ada", road, "")
+	const project = "name x\ntarget pre-build :: touch "
+	commitFiles(t, one.Dir(), map[string]string{".game": project + "old-hook\n", "go.mod": "module example.org/arrival\n\ngo 1.27.4\n"})
+	if err := stick(one, cfg, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if err := follow(two, cfg, quiet); err != nil {
+		t.Fatal(err)
+	}
+	commitFiles(t, one.Dir(), map[string]string{".game": project + "new-hook\n", "cmd/arrived/main.go": "package main\nfunc main() {}\n"})
+	if err := pushRoad(one, cfg, quiet); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Dir(filepath.Dir(filepath.Dir(cfg.Dotfile())))
+	var out, errs bytes.Buffer
+	if code := runPzm([]string{"build"}, two.Dir(), home, home, strings.NewReader(""), &out, &errs); code != 0 {
+		t.Fatalf("build exit %d: %s\n%s", code, out.String(), errs.String())
+	}
+	for _, name := range []string{"new-hook", "bin/arrived"} {
+		if _, err := os.Stat(two.Path(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(two.Path("old-hook")); !os.IsNotExist(err) {
+		t.Fatalf("old pre-build ran: %v", err)
 	}
 }

@@ -36,7 +36,7 @@ func TestAReleaseSaysEachLineBelowTheTop(t *testing.T) {
 	one, _, road, dist := stickyFixture(t)
 	setSaidBelow(t, one, nil)
 	var said bytes.Buffer
-	err := releasePrepare(one, cfgFor(t, "ada", road, dist), "v1", false,
+	err := releasePrepare(one, cfgFor(t, "ada", road, dist), "v1", releaseCheckAsk{},
 		&said, testCommit, testBuilt)
 	if !refused(err, "refused: 2 said below the top") {
 		t.Fatalf("%v, want both lines refused", err)
@@ -58,7 +58,7 @@ func TestAReleaseGoesOnWhenTheTopSaysWhatIsBelow(t *testing.T) {
 	setSaidBelow(t, one, nil)
 	cfg := cfgWith(t, "ada", road, dist, "omit sub/reports",
 		"exclude sub/reports")
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard,
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard,
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestAReleaseRefusesTheOmitTheTopOnlyExcludes(t *testing.T) {
 	setSaidBelow(t, one, nil)
 	var said bytes.Buffer
 	cfg := cfgWith(t, "ada", road, dist, "exclude sub/reports")
-	err := releasePrepare(one, cfg, "v1", false, &said, testCommit,
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, &said, testCommit,
 		testBuilt)
 	if !refused(err, "refused: 1 said below the top") ||
 		strings.Contains(said.String(), "exclude reports") ||
@@ -93,7 +93,7 @@ func TestAReleaseGoesOnWhenTheTopOmitsWhatIsExcludedBelow(t *testing.T) {
 	one, _, road, dist := stickyFixture(t)
 	setSaidBelow(t, one, nil)
 	cfg := cfgWith(t, "ada", road, dist, "omit sub/reports")
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard,
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard,
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestReleaseStackRefusesWhatIsSaidBelowTheTop(t *testing.T) {
 	own, _, _, cfg := stackFixture(t)
 	commitFiles(t, own.Dir(), belowFiles)
 	var out bytes.Buffer
-	err := releaseStack(own, cfg, "v1", "dist", false, &out, testCommit,
+	err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, &out, testCommit,
 		testBuilt)
 	if !refused(err, "refused: 2 said below the top") ||
 		!strings.Contains(out.String(), "refused: sub/.game: omit reports") {
@@ -163,7 +163,7 @@ func TestReleaseStackGoesOnWhenTheRootSaysWhatIsBelow(t *testing.T) {
 		block("a", "", member.Dir()))
 	cfg := loadedAs(t, "s", projects,
 		[]string{"stack a main", "omit sub/reports"})
-	if err := releaseStack(own, cfg, "v1", "dist", false, io.Discard,
+	if err := releaseStack(own, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard,
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}

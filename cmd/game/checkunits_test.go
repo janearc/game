@@ -60,7 +60,7 @@ func TestProfileFilesRefusesWhatItCannotRead(t *testing.T) {
 		t.Errorf("a bad profile: %v", err)
 	}
 	bare := &goFake{profiles: map[string]string{}}
-	err := tests(t.TempDir(), blankConfig(), bare.run, &bytes.Buffer{}, true)
+	err := tests(t.TempDir(), blankConfig(), bare.run, &bytes.Buffer{}, true, false)
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("tests that wrote no profile: %v", err)
 	}

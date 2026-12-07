@@ -10,6 +10,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/repo"
+	"github.com/janearc/game/internal/sticky"
 )
 
 // orNone returns a remote, or says there is none and where to add it.
@@ -85,7 +86,7 @@ func pushTo(here repo.Repo, via *way, out io.Writer) error {
 				"pushing to the road",
 		)
 	}
-	said, err := here.Git("push", "--porcelain", "--", road, branch)
+	said, err := sticky.Push(here, road, branch)
 	if err != nil {
 		return explainRejectedPush(err, said, branch)
 	}

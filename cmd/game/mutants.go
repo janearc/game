@@ -29,6 +29,9 @@ import (
 // mutantArgs is what game mutants is told on its line.
 type mutantArgs struct {
 	only, again, report string
+	engine              string
+	noCache             bool
+	gomutants           gomutantsArgs
 	// packages are the directories from the module root the run is
 	// limited to, from --package, as the run's own lines name them.
 	packages []string
@@ -70,10 +73,17 @@ type sampleArgs struct {
 func mutantsAsked(call pzm.Call) (mutantArgs, error) {
 	told := mutantArgs{only: call.Value("only"), again: call.Value("again"),
 		report: call.Value("report"), workers: defaultWorkers(),
-		bench: call.On("bench")}
+		bench: call.On("bench"), noCache: call.On("no-cache"),
+		engine: defaultMutantEngine}
+	if call.Given("engine") {
+		told.engine = call.Value("engine")
+	}
 	told.newest = call.Given("again") && told.again == ""
 	if call.Given("package") {
-		told.packages = strings.Split(call.Value("package"), ",")
+		told.packages = call.List("package")
+		if len(told.packages) == 0 {
+			return told, errors.New("--package requires a directory; use . for the module root")
+		}
 	}
 	if word, _, said := verbWord(call.Args()); said {
 		return told, fmt.Errorf(
@@ -107,7 +117,10 @@ func mutantsAsked(call pzm.Call) (mutantArgs, error) {
 	}
 	sampled, err := sampleAsked(call)
 	told.sampled = sampled
-	return told, err
+	if err != nil {
+		return told, err
+	}
+	return told, told.engineOptions(call)
 }
 
 // sampleAsked reads the flags that shape a sample. A number that is not
@@ -193,7 +206,8 @@ func mutate(here repo.Repo, cfg config.Config, told mutantArgs,
 	// the first interrupt stops the run and lets it say what it found.
 	// a second one ends the program.
 	go stopOnce(ctx, stop)
-	held, opts, err := waitTurn(ctx, here, told, opts, written)
+	turn := turnOf{here: here, known: lanesOf(cfg), told: told}
+	held, opts, err := turn.wait(ctx, opts, written)
 	if err != nil {
 		return err
 	}
@@ -231,10 +245,10 @@ func mutate(here repo.Repo, cfg config.Config, told mutantArgs,
 // mutant.
 func keyedFor(here repo.Repo, cfg config.Config,
 	told mutantArgs) *mutationFiling {
-	if told.bench {
+	if told.bench || told.noCache {
 		return nil
 	}
-	return beforeMutants(here.Dir(), cfg, run, os.Stderr)
+	return beforeMutants(here.Dir(), cfg, nil, os.Stderr)
 }
 
 // askedFor is the run's options from what it was told. A bench runs the
@@ -314,15 +328,23 @@ func sampleOptions(opts mutants.Options, told mutantArgs,
 	return opts
 }
 
-// waitTurn holds a mutation run until it has a mutants lane. Its report
-// is made before, so a path it cannot write is refused before any wait,
-// and a run that never had a lane says so in it. The run tells the queue
-// its estimate once it has one.
-func waitTurn(ctx context.Context, here repo.Repo, told mutantArgs,
-	opts mutants.Options, written *reportFile) (*lane, mutants.Options,
-	error) {
-	run := lanes.Mutating(here.Dir(), told.workers, told.bench)
-	held, err := takeLane(ctx, mutantsLane, run, os.Stderr)
+// turnOf is a mutation run waiting for its lane: the tree, the lanes the
+// config knows, and what the run was told.
+type turnOf struct {
+	here  repo.Repo
+	known laneSet
+	told  mutantArgs
+}
+
+// wait holds a mutation run until it has a mutants lane. Its report is
+// made before, so a path it cannot write is refused before any wait, and
+// a run that never had a lane says so in it. The run tells the queue its
+// estimate once it has one.
+func (turn turnOf) wait(ctx context.Context, opts mutants.Options,
+	written *reportFile) (*lane, mutants.Options, error) {
+	told := turn.told
+	run := lanes.Mutating(turn.here.Dir(), told.workers, told.bench)
+	held, err := takeLaneIn(ctx, turn.known, mutantsLane, run, os.Stderr)
 	if err != nil {
 		if reportErr := written.unrun(err); reportErr != nil {
 			err = errors.Join(err,

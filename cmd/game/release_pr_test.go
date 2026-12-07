@@ -37,7 +37,7 @@ func hubFor(t *testing.T) *Mockgithub {
 func preparedAt(t *testing.T, one repo.Repo, url string) {
 	t.Helper()
 	cfg := cfgFor(t, "ada", "", url)
-	if err := releasePrepare(one, cfg, "v1", false, io.Discard,
+	if err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard,
 		testCommit, testBuilt); err != nil {
 		t.Fatal(err)
 	}

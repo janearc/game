@@ -2,13 +2,15 @@ package main
 
 // game aslr: whether the binaries game builds can be loaded anywhere.
 // ASLR is a property of a Mach-O executable's header, so the check reads
-// it back with otool and refuses an executable without PIE.
+// the file and refuses an executable without PIE.
 //
 // A dylib and a framework bundle are position-independent by their
 // filetype and pass; only an executable slice is asked for the flag.
 
 import (
 	"bytes"
+	"debug/macho"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -64,7 +66,9 @@ var machoMagics = [][]byte{
 	{0xfe, 0xed, 0xfa, 0xcf}, // MH_MAGIC_64, defined in mach-o/loader.h
 	{0xcf, 0xfa, 0xed, 0xfe}, // MH_CIGAM_64, defined in mach-o/loader.h
 	{0xca, 0xfe, 0xba, 0xbe}, // FAT_MAGIC, defined in mach-o/fat.h
-	{0xbe, 0xba, 0xfe, 0xca}, // FAT_CIGAM, defined in mach-o/fat.h
+	{0xbe, 0xba, 0xfe, 0xca}, // FAT_CIGAM
+	{0xca, 0xfe, 0xba, 0xbf}, // FAT_MAGIC_64
+	{0xbf, 0xba, 0xfe, 0xca}, // FAT_CIGAM_64
 }
 
 // magicBytes is how many bytes a Mach-O magic is, defined as four.
@@ -142,11 +146,7 @@ func aslrBin(
 // checkPIE reads program's Mach header and refuses it without PIE, or
 // says it is.
 func checkPIE(by runner, dir, program string, out io.Writer) error {
-	said, err := by(dir, otool, "-hv", program)
-	if err != nil {
-		return err
-	}
-	ok, err := pieIn(said)
+	ok, err := binaryPIE(by, dir, program)
 	if err != nil {
 		return err
 	}
@@ -156,6 +156,45 @@ func checkPIE(by runner, dir, program string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "aslr: %s is PIE\n", program)
 	return nil
+}
+
+// binaryPIE checks thin files and standard universal files natively. otool
+// handles the remaining universal magics and must report every architecture.
+func binaryPIE(by runner, dir, program string) (bool, error) {
+	file, err := os.Open(filepath.Join(dir, program))
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	var header [4]byte
+	if _, err := file.ReadAt(header[:], 0); err != nil {
+		return false, err
+	}
+	switch binary.BigEndian.Uint32(header[:]) {
+	case macho.MagicFat:
+		fat, err := macho.NewFatFile(file)
+		if err != nil {
+			return false, err
+		}
+		for _, arch := range fat.Arches {
+			if arch.Type == macho.TypeExec && arch.Flags&macho.FlagPIE == 0 {
+				return false, nil
+			}
+		}
+		return true, nil
+	case 0xbebafeca, 0xcafebabf, 0xbfbafeca:
+		said, err := by(dir, otool, "-arch", "all", "-hv", program)
+		if err != nil {
+			return false, err
+		}
+		return pieIn(said)
+	default:
+		thin, err := macho.NewFile(file)
+		if err != nil {
+			return false, err
+		}
+		return thin.Type != macho.TypeExec || thin.Flags&macho.FlagPIE != 0, nil
+	}
 }
 
 // machOBinaries is every regular Mach-O under bin/, with any hidden

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"debug/macho"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -85,9 +87,7 @@ func writeMach(t *testing.T, dir, rel string) string {
 	if err := os.MkdirAll(filepath.Dir(path), openDir); err != nil {
 		t.Fatal(err)
 	}
-	// any of the magics will do, and a byte past it, so the file is
-	// longer than the magic alone
-	body := append(slices.Clone(machoMagics[count.First]), byte(count.Nothing))
+	body := thinMachFixture(binary.LittleEndian, macho.Magic64, macho.CpuArm64, macho.TypeExec, macho.FlagPIE)
 	shutFile := os.FileMode(0o600)
 	if err := os.WriteFile(path, body, shutFile); err != nil {
 		t.Fatal(err)
@@ -147,8 +147,11 @@ func TestAslrRefusesANonPieBinary(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "cmd", "hello"), openDir); err != nil {
 		t.Fatal(err)
 	}
-	writeMach(t, dir, "bin/hello")
-	stand := &tools{said: map[string]string{"otool": noPieHeader}}
+	path := writeMach(t, dir, "bin/hello")
+	if err := os.WriteFile(path, thinMachFixture(binary.BigEndian, macho.Magic32, macho.Cpu386, macho.TypeExec, 0), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stand := &tools{}
 	var out bytes.Buffer
 	err := aslrGo(dir, nil, stand.run, &out)
 	if err == nil || !strings.Contains(err.Error(), "is not position-independent") {
@@ -195,15 +198,80 @@ func TestAslrGoBuildsThenChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeMach(t, dir, "bin/hello")
-	stand := &tools{said: map[string]string{"otool": pieHeader}}
+	stand := &tools{}
 	var out bytes.Buffer
 	err := aslrGo(dir, nil, stand.run, &out)
 	want := []call{
 		{dir, "go", []string{"build", "-trimpath", "-o", "bin/hello",
 			"./cmd/hello"}},
-		{dir, "otool", []string{"-hv", "bin/hello"}},
 	}
 	if err != nil || !slices.EqualFunc(stand.calls, want, sameCall) {
 		t.Errorf("err %v, calls %+v", err, stand.calls)
+	}
+}
+
+func thinMachFixture(order binary.AppendByteOrder, magic uint32, cpu macho.Cpu, kind macho.Type, flags uint32) []byte {
+	var header []byte
+	for _, word := range []uint32{magic, uint32(cpu), 0, uint32(kind), 0, 0, flags} {
+		header = order.AppendUint32(header, word)
+	}
+	if magic == macho.Magic64 {
+		header = order.AppendUint32(header, 0)
+	}
+	return header
+}
+
+func TestUniversalPIERequiresEveryArchitecture(t *testing.T) {
+	for _, flags := range []uint32{0, macho.FlagPIE} {
+		first := thinMachFixture(binary.LittleEndian, macho.Magic64, macho.CpuArm64, macho.TypeExec, macho.FlagPIE)
+		second := thinMachFixture(binary.BigEndian, macho.Magic32, macho.Cpu386, macho.TypeExec, flags)
+		var image []byte
+		for _, word := range []uint32{macho.MagicFat, 2, uint32(macho.CpuArm64), 0, 48, uint32(len(first)), 0, uint32(macho.Cpu386), 0, uint32(48 + len(first)), uint32(len(second)), 0} {
+			image = binary.BigEndian.AppendUint32(image, word)
+		}
+		dir := t.TempDir()
+		magicFile(t, dir, "app", append(append(image, first...), second...))
+		ok, err := binaryPIE(notRun(t), dir, "app")
+		if err != nil || ok != (flags != 0) {
+			t.Fatalf("flags %x: PIE=%t error=%v", flags, ok, err)
+		}
+	}
+}
+
+func swappedFatFixture(t *testing.T, dir string) {
+	t.Helper()
+	path := writeMach(t, dir, "bin/sample")
+	if err := os.WriteFile(path, []byte{0xbe, 0xba, 0xfe, 0xca}, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativePIEInspectsThinHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		order binary.AppendByteOrder
+		magic uint32
+		kind  macho.Type
+		flags uint32
+		want  bool
+	}{
+		{"thin32-le", binary.LittleEndian, macho.Magic32, macho.TypeExec, 0, false},
+		{"thin32-be", binary.BigEndian, macho.Magic32, macho.TypeDylib, 0, true},
+		{"thin64-le", binary.LittleEndian, macho.Magic64, macho.TypeExec, macho.FlagPIE, true},
+		{"thin64-be", binary.BigEndian, macho.Magic64, macho.TypeExec, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			magicFile(t, dir, "app", thinMachFixture(tc.order, tc.magic, macho.Cpu386, tc.kind, tc.flags))
+			got, err := binaryPIE(notRun(t), dir, "app")
+			if err != nil || got != tc.want {
+				t.Fatalf("PIE=%t err=%v", got, err)
+			}
+		})
+	}
+	dir := t.TempDir()
+	magicFile(t, dir, "bad", []byte{0xcf, 0xfa, 0xed, 0xfe, 0})
+	if _, err := binaryPIE(notRun(t), dir, "bad"); err == nil {
+		t.Fatal("truncated Mach-O accepted")
 	}
 }

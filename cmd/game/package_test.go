@@ -15,6 +15,10 @@ func TestPackageIsToldAsDirectories(t *testing.T) {
 		[]string{"planet", "scene/generate", "."}) {
 		t.Errorf("%+v, %v", told, err)
 	}
+	empty, err := mutantsAsked(mustCall(t, "mutants", []string{"--package="}))
+	if err == nil || len(empty.packages) != 0 {
+		t.Fatalf("explicit empty selection: %+v, %v", empty, err)
+	}
 	none, _ := mutantsAsked(mustCall(t, "mutants", nil))
 	if len(none.packages) != 0 {
 		t.Errorf("no --package gave %v", none.packages)

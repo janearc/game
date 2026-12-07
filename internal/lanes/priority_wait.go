@@ -326,18 +326,23 @@ func (seat *Seat) waitPriority(ctx context.Context, tell func(Standing)) error {
 			seat.abandon()
 			if told || measured {
 				standing.taken, standing.waited = true, seat.waited
+				seat.hush(&standing)
 				tell(standing)
 			}
 			return nil
 		}
 		if selected == seat.ticket.name && standing.mayOpen() && !measured {
-			seat.queue.measure(ctx, &standing)
+			freed, err := seat.measureRoom(ctx, &standing)
+			if err != nil {
+				return err
+			}
 			measured = standing.opened
-			if measured {
+			if measured || freed {
 				continue
 			}
 		}
 		if !told || seat.queue.now().Sub(lastTell) >= retellEvery {
+			seat.hush(&standing)
 			tell(standing)
 			told = true
 			lastTell = seat.queue.now()
@@ -346,6 +351,17 @@ func (seat *Seat) waitPriority(ctx context.Context, tell func(Standing)) error {
 			return err
 		}
 	}
+}
+
+// measureRoom measures the machine for another lane for a priority waiter.
+// It takes no lane while it measures, for a lane is taken only under the
+// admission lock: a lane kept open that comes free ends the measure, and
+// the waiter looks again at once. It says whether that was so.
+func (seat *Seat) measureRoom(ctx context.Context, standing *Standing) (bool,
+	error) {
+	return seat.queue.measure(ctx, standing, func() (bool, error) {
+		return seat.free(standing.lanes)
+	})
 }
 
 // Priority waiters use bounded rechecks and nonblocking claims under the

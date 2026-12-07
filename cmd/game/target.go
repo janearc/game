@@ -299,15 +299,6 @@ const (
 	onSuccess = 4  // defined here: enough to see it ended
 )
 
-// runNamed runs a named run in your terminal, without tmux's variables.
-// extra goes after the configured arguments of the run's last step; the
-// steps before it run as configured.
-func runNamed(here repo.Repo, cfg config.Config, name string,
-	extra []string,
-) error {
-	return runMeasured(here, cfg, name, extra, "")
-}
-
 // runMeasured optionally files a record of each direct child and its time.
 func runMeasured(here repo.Repo, cfg config.Config, name string,
 	extra []string, directory string,

@@ -20,10 +20,10 @@ func TestReleaseRefusesCommitChangedByChecks(t *testing.T) {
 			cfg := cfgWith(t, "", road, dist, "target test :: "+script)
 			var err error
 			if stack {
-				err = releaseStack(one, cfg, "v1", "dist", false,
+				err = releaseStack(one, cfg, "v1", "dist", releaseCheckAsk{},
 					io.Discard, testCommit, testBuilt)
 			} else {
-				err = releasePrepare(one, cfg, "v1", false,
+				err = releasePrepare(one, cfg, "v1", releaseCheckAsk{},
 					io.Discard, testCommit, testBuilt)
 			}
 			if err == nil || !strings.Contains(err.Error(),

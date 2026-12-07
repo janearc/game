@@ -125,6 +125,13 @@ type stage struct {
 	// moment never ends.
 	again        func()
 	stalledAgain bool
+	// polled is the time the test sends for a run first in line to look
+	// at the lanes after the first, and rechecks how often one asked to.
+	// lookThen is what the stage does at a look at its load, by the
+	// number of the look.
+	polled   chan time.Time
+	rechecks int
+	lookThen map[int]func()
 }
 
 // staged is a stage at its first time, with no retelling sent.
@@ -135,6 +142,7 @@ func staged(t *testing.T) *stage {
 		t.Fatal(err)
 	}
 	return &stage{at: at, retold: make(chan time.Time),
+		polled: make(chan time.Time), lookThen: map[int]func(){},
 		loads: []load{busy}, grabbed: make(chan struct{}, tellingsKept)}
 }
 
@@ -182,11 +190,31 @@ func (play *stage) Load() (float64, int, int, error) {
 	}
 	then := play.firstLook
 	play.firstLook = nil
+	later := play.lookThen[play.looks]
 	play.mu.Unlock()
 	if then != nil {
 		then()
 	}
+	if later != nil {
+		later()
+	}
 	return next.average, next.cores, next.free, next.err
+}
+
+// onLook has the stage do that at its look at the load of that number,
+// counted from one.
+func (play *stage) onLook(number int, then func()) {
+	play.mu.Lock()
+	defer play.mu.Unlock()
+	play.lookThen[number] = then
+}
+
+// rechecked is how many times a run first in line asked the stage for the
+// time of its next look at the lanes after the first.
+func (play *stage) rechecked() int {
+	play.mu.Lock()
+	defer play.mu.Unlock()
+	return play.rechecks
 }
 
 // onFirstLook has the stage do that when it is first asked its load.
@@ -233,6 +261,9 @@ func (play *stage) After(span time.Duration) <-chan time.Time {
 	case span == fiveMinutes:
 		play.asked = span
 		return play.retold
+	case span == betweenPolls:
+		play.rechecks++
+		return play.polled
 	case span == aMoment:
 		if play.again != nil {
 			play.again()

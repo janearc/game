@@ -37,7 +37,23 @@ func (stand *asked) run(dir, name string, args ...string) (string, error) {
 	if stand.fail != "" && strings.Contains(line, stand.fail) {
 		return answer, errors.New("no: " + line)
 	}
-	return answer, nil
+	return answer, stand.profile(dir, name, args)
+}
+
+// profile writes the cover profile a go test is asked for, with no
+// block in it, as a go that ran the tests would: a release measures its
+// tests, as check --cover does, and reads the profile after.
+func (stand *asked) profile(dir, name string, args []string) error {
+	if name != "go" || len(args) == 0 || args[0] != "test" {
+		return nil
+	}
+	for _, arg := range args {
+		if file, found := strings.CutPrefix(arg, "-coverprofile="); found {
+			return os.WriteFile(filepath.Join(dir, file),
+				[]byte("mode: set\n"), 0o600)
+		}
+	}
+	return nil
 }
 
 // cleaned is a git repository at dir/name holding files, untracked.

@@ -65,7 +65,7 @@ func TestMeasuredTestsWithABinThatIsAFileRunNothing(t *testing.T) {
 	write(t, filepath.Join(dir, "bin"), "a file\n")
 	commands := notRun(t)
 	var out bytes.Buffer
-	err := tests(dir, blankConfig(), commands, &out, true)
+	err := tests(dir, blankConfig(), commands, &out, true, false)
 	if err == nil || count.Positive(out.Len()) {
 		t.Errorf("bin that is a file: %v, said %q", err, out.String())
 	}
@@ -80,7 +80,7 @@ func TestMeasuredTestsRunOnceWithAProfile(t *testing.T) {
 	commands := runs(t, ranStep{dir: dir, name: "go",
 		args: []string{"test", "-coverprofile=" + goFolder + "/go-plain.out",
 			"./..."}, err: os.ErrPermission})
-	err := tests(dir, blankConfig(), commands, &bytes.Buffer{}, true)
+	err := tests(dir, blankConfig(), commands, &bytes.Buffer{}, true, false)
 	if !errors.Is(err, os.ErrPermission) {
 		t.Errorf("tests that fail: %v", err)
 	}

@@ -86,11 +86,27 @@ func testsAsked(cfg config.Config, measured bool) keys.Asked {
 	return keys.Asked{Flags: flags, RapidChecks: cfg.RapidChecks()}
 }
 
+// Key collection takes an optional runner. A native invocation streams the
+// package graph; an injected runner supplies both graph and tool output.
+func (by runner) keyLister() keys.Lister {
+	if by == nil {
+		return keys.Go()
+	}
+	return keys.Through(keys.Run(by))
+}
+
+func (by runner) command() runner {
+	if by == nil {
+		return run
+	}
+	return by
+}
+
 // testKeys is the key of every package of the module at dir that has
 // tests, made as check runs them, asking go by by.
 func testKeys(dir string, cfg config.Config, by runner,
 	measured bool) ([]keys.Key, error) {
-	return keys.For(os.DirFS(dir), keys.Through(keys.Run(by)), dir,
+	return keys.For(os.DirFS(dir), by.keyLister(), dir,
 		testsAsked(cfg, measured))
 }
 
@@ -173,7 +189,7 @@ func beforeTests(dir string, cfg config.Config, by runner,
 		}}
 	made, err := testKeys(dir, cfg, by, measured)
 	if err == nil {
-		asking := keys.Through(keys.Run(by))
+		asking := by.keyLister()
 		pending.goVersion, err = asking.GoVersion(dir)
 	}
 	if err != nil {

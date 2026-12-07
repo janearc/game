@@ -647,6 +647,11 @@ func TestALaneFreedWhileMeasuringIsTakenFirst(t *testing.T) {
 	if heard := ear.all(); len(heard) != count.Nothing {
 		t.Fatalf("a run that took the first lane was told %q", heard)
 	}
+	// it took the lane at its first pause and gave up the other eleven looks
+	if play.looked() != count.One || len(play.waitsBetween()) != count.One {
+		t.Fatalf("a lane freed at the first look was taken after %d looks "+
+			"and %d waits", play.looked(), len(play.waitsBetween()))
+	}
 	path := filepath.Join(dir, "lane-2")
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, fileMode)
 	if err != nil {

@@ -26,7 +26,7 @@ func TestStatusSaysWhatARunHasSoFar(t *testing.T) {
 	key := keys.Key{Package: "ex.com/m/a", Sum: "ab"}
 	for mutant, state := range map[string]string{"01": "killed",
 		"02": "killed", "03": "survived", "04": "timed out"} {
-		err := store.PutOutcome(evidence.Outcome{Package: key.Package,
+		_, err := store.FileOutcome(evidence.Outcome{Package: key.Package,
 			Sum: key.Sum, Mutant: mutant, Name: mutant, State: state})
 		if err != nil {
 			t.Fatal(err)
@@ -53,7 +53,7 @@ func TestStatusSaysNoSoFarWithNoOutcomes(t *testing.T) {
 	if err := store.PutMutation(made); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutOutcome(evidence.Outcome{Package: key.Package,
+	if _, err := store.FileOutcome(evidence.Outcome{Package: key.Package,
 		Sum: key.Sum, Mutant: "01", State: "killed"}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +209,7 @@ func TestABareAgainIsToldWithNoPath(t *testing.T) {
 		"dash":   {"-again"},
 	}
 	for name, words := range cases {
-		line := normalizePzmArgs(append([]string{"mutants"}, words...))
-		told, err := mutantsAsked(mustCall(t, "mutants", line[count.One:]))
+		told, err := mutantsAsked(mustCall(t, "mutants", words))
 		if err != nil || !told.newest || told.again != "" {
 			t.Errorf("%s: %+v, %v", name, told, err)
 		}
@@ -221,18 +220,13 @@ func TestABareAgainIsToldWithNoPath(t *testing.T) {
 // without it, nor a verb that is not mutants.
 func TestAnAgainWithAPathIsNotBare(t *testing.T) {
 	t.Parallel()
-	line := normalizePzmArgs([]string{"mutants", "--again", "r.txt"})
-	told, err := mutantsAsked(mustCall(t, "mutants", line[count.One:]))
+	told, err := mutantsAsked(mustCall(t, "mutants", []string{"--again", "r.txt"}))
 	if err != nil || told.newest || told.again != "r.txt" {
 		t.Errorf("%+v, %v", told, err)
 	}
 	none, _ := mutantsAsked(mustCall(t, "mutants", nil))
 	if none.newest {
 		t.Error("a line with no --again was bare")
-	}
-	other := normalizePzmArgs([]string{"check", "--again"})
-	if other[count.One] != "--again" {
-		t.Errorf("another verb's line was changed: %v", other)
 	}
 }
 

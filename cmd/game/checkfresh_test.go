@@ -17,9 +17,18 @@ const (
 	cachedTests = "root: go test ./..."
 )
 
-// everyday check keeps go's cache; a release's checks and verify run the
-// tests fresh, since their pass is a claim.
-func TestOnlyCheckKeepsTheCache(t *testing.T) {
+// the go test lines of a release, which measures as check --cover does.
+const (
+	freshMeasuredTests = "root: go test -count=1 -coverprofile=" +
+		goFolder + "/go-plain.out ./..."
+	cachedMeasuredTests = "root: go test -coverprofile=" + goFolder +
+		"/go-plain.out ./..."
+)
+
+// check lets go's cache answer, and release lets it answer with the words
+// of check --cover, so a check that passed leaves the release's tests
+// cached. --fresh and verify use -count=1.
+func TestReleaseUsesTheSameCacheAsCheckByDefault(t *testing.T) {
 	t.Parallel()
 	module := map[string]string{"go.mod": "module x\n"}
 	work := cleaned(t, "root", module)
@@ -32,17 +41,20 @@ func TestOnlyCheckKeepsTheCache(t *testing.T) {
 		slices.Contains(everyday.said, freshTests) {
 		t.Errorf("check asked %q", everyday.said)
 	}
-	released := &asked{}
-	err := releaseChecks(work, blankConfig(), false, released.run,
-		&bytes.Buffer{})
-	if err != nil || !slices.Contains(released.said, freshTests) ||
-		slices.Contains(released.said, cachedTests) {
-		t.Errorf("release checks: %v, asked %q", err, released.said)
+	for _, fresh := range []bool{false, true} {
+		released := &asked{}
+		err := releaseChecks(work, blankConfig(), releaseCheckAsk{fresh: fresh},
+			released.run, &bytes.Buffer{})
+		hasCached := slices.Contains(released.said, cachedMeasuredTests)
+		hasFresh := slices.Contains(released.said, freshMeasuredTests)
+		if err != nil || hasFresh != fresh || hasCached == fresh {
+			t.Errorf("release checks, fresh %t: %v, asked %q", fresh, err, released.said)
+		}
 	}
 	// verify measures what it runs, to tell the coverage, so the stand-in
 	// is one that writes the profile it is asked for
 	verified := &goFake{profiles: map[string]string{"./...": plainProfile}}
-	err = verifyWith(work, blankConfig(), verified.run, &bytes.Buffer{})
+	err := verifyWith(work, blankConfig(), verified.run, &bytes.Buffer{})
 	if err != nil || !slices.Contains(verified.calls, freshMeasured) ||
 		slices.ContainsFunc(verified.calls, cachedGoTest) {
 		t.Errorf("verify: %v, asked %q", err, verified.calls)
@@ -85,7 +97,8 @@ func TestFreshCheckGivesEachGroupCountOne(t *testing.T) {
 	t.Parallel()
 	fake := rapidFake()
 	cfg := dotted(t, "rapid checks 2", "cover 10")
-	err := checkFresh(gateHere(t), cfg, fake.run, &bytes.Buffer{})
+	err := checkWith(gateHere(t), cfg, fake.run, &bytes.Buffer{},
+		coverAsk{fresh: true})
 	if err != nil || testRuns(fake.calls) != bothGroups {
 		t.Fatalf("%v, calls %q", err, fake.calls)
 	}

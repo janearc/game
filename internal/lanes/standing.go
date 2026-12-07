@@ -31,6 +31,27 @@ type Standing struct {
 	opened   bool
 	measured string
 	taken    bool
+	// note is what the queue says of its least file when it passes it
+	// over or holds it to the most, and nothing when the file is well.
+	note string
+}
+
+// noted is the note on the queue's least file as a line, and nothing when
+// there is none.
+func (standing Standing) noted() []string {
+	if standing.note == "" {
+		return nil
+	}
+	return []string{"  " + standing.note}
+}
+
+// atLeast says how many lanes the queue keeps open without measuring when
+// that is more than the one, with the comma that follows it.
+func (standing Standing) atLeast() string {
+	if standing.lanes <= oneLane {
+		return ""
+	}
+	return fmt.Sprintf("at least %d, ", standing.lanes)
 }
 
 // first is whether the run waits behind nobody: it is next for a lane.
@@ -129,12 +150,14 @@ func (standing Standing) Lines() []string {
 		lines = []string{fmt.Sprintf(
 			"lanes: your %s lane is open after a wait of %s",
 			standing.kind, about(standing.waited))}
+		lines = append(lines, standing.noted()...)
 		return append(lines, standing.found()...)
 	}
 	ahead := len(standing.running) + len(standing.ahead)
 	lines = []string{fmt.Sprintf(
 		"lanes: the %s lane is taken; %s ahead of you", standing.kind,
 		runs(ahead))}
+	lines = append(lines, standing.noted()...)
 	lines = append(lines, standing.each()...)
 	lines = append(lines, standing.found()...)
 	return append(lines, "  "+standing.starting())
@@ -150,11 +173,14 @@ func (standing Standing) found() []string {
 }
 
 // Board is the standing as anyone is shown it: the lanes, how many run
-// and wait, the most lanes the queue may open, and a line for each.
+// and wait, the fewest lanes the queue keeps open when that is more than
+// one, the most it may open, and a line for each.
 func (standing Standing) Board() []string {
 	lines := []string{fmt.Sprintf("%s: %s, %d running, %d waiting, "+
-		"at most %d", standing.kind, plural(standing.lanes, "lane"),
-		len(standing.running), len(standing.ahead), standing.most)}
+		"%sat most %d", standing.kind, plural(standing.lanes, "lane"),
+		len(standing.running), len(standing.ahead), standing.atLeast(),
+		standing.most)}
+	lines = append(lines, standing.noted()...)
 	lines = append(lines, standing.each()...)
 	for _, run := range standing.ahead {
 		if run.approval != "" {

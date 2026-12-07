@@ -5,6 +5,43 @@ one printed, and wants to know what ran and why it stopped. how the
 estimate and its interval are made is in `doc/game5-sample.md`; this
 says how the run uses them.
 
+## Engines
+
+`game mutants` selects the Game engine by default. Use `--engine game`
+or `--engine gomutants` to pin an engine for a comparison. Both use
+Game's configured mutants lane. Select package directories with
+`--package DIR[,DIR...]`. Both engines accept `--workers`, `--report`
+and `--no-cache`. For a cold run,
+`--no-cache` skips reading and writing mutation verdicts. Go's build
+cache is independent.
+
+    game mutants --engine game --package session --workers 2 --no-cache --report game-session.txt
+    game mutants --engine gomutants --package session --workers 2 --no-cache --report gomutants-session.json
+
+Game installs the pinned gomutants command in its user cache on the first
+run and reuses it on later runs. Installation uses the Go toolchain and
+its usual module download settings. Each selected Go module is run from
+its root with `GOWORK=off`. Gomutants runs tests in the working tree,
+applies mutations through Go overlays, and reads `.gomutants.yml` when
+present. Its verdict cache is separate for each module directory and
+gomutants version. It uses its own operators, ignores, timeout policy,
+and scoring. Game's `.mutants` reasons and stored evidence belong to
+the Game engine.
+
+Gomutants accepts `--integration` to include tests that import the
+mutated package, `--mutator` to select a comma-separated list of
+operators, `--mutant-id` to rerun an ID from a report, `--changed-since`
+to restrict changes to lines changed since a Git ref, and
+`--detect-equivalent` to check whether a survivor compiles to identical
+assembly. Game's `--only`, `--again`, `--bench`, sampling flags, and
+fixed `--timeout` apply to the Game engine.
+
+The gomutants report is upstream JSON for one module. For several
+modules, Game writes a JSON object whose `modules` array contains each
+available report with its project-relative `directory`. Game publishes
+the report on a completed run with survivors and exits nonzero for
+survivors or infrastructure failures.
+
 ## a sampled run
 
     game mutants --sample

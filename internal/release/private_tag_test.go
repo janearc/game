@@ -172,3 +172,20 @@ func TestPrivateTagFindsSignerAndChildFromWorktreeRoot(t *testing.T) {
 		t.Fatalf("tag was not signed: %q", tag)
 	}
 }
+
+func TestPrivateTagPreservesCommitterOverride(t *testing.T) {
+	aloneWithGit(t)
+	work, dist := fixture(t)
+	gitIn(t, work.Dir(), "config", "committer.name", "Release Builder")
+	gitIn(t, work.Dir(), "config", "committer.email", "release@example.invalid")
+	opts := release.For("x", dist, "v1").Swept(sworn, nil, nil)
+	if _, err := release.Prepare(work, opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := release.Push(work, opts); err != nil {
+		t.Fatal(err)
+	}
+	if tag := tagOnDist(t, dist, "v1"); !strings.Contains(tag, "tagger Release Builder <release@example.invalid>") {
+		t.Fatalf("tag: %s", tag)
+	}
+}

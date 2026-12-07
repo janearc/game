@@ -57,7 +57,7 @@ func reachVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	if call.On("collect") {
 		return inTestsLane(collectVerb)(here, cfg, call)
 	}
-	return reachAnswer(here, cfg, run, call.Args(), call.Out())
+	return reachAnswer(here, cfg, nil, call.Args(), call.Out())
 }
 
 // collectVerb is game reach --collect, of one package, with --workers.
@@ -76,7 +76,7 @@ func collectVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 			collectHow + "cmd/game")
 	}
 	asked.pkg = call.Args()[count.First]
-	return collectReach(here, cfg, run, asked, call.Out())
+	return collectReach(here, cfg, nil, asked, call.Out())
 }
 
 // collectReach collects one package's evidence and files it: what each
@@ -115,7 +115,7 @@ func collectReach(here repo.Repo, cfg config.Config, by runner,
 		plan.Flags = []string{fmt.Sprintf("-ldflags=-X=%s=%d", unlinked,
 			checks)}
 	}
-	cov, src, err := reach.Collect(byRunner(by), plan)
+	cov, src, err := reach.Collect(byRunner(by.command()), plan)
 	if err != nil {
 		return err
 	}

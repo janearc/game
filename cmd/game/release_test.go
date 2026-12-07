@@ -16,6 +16,8 @@ func TestReleaseFormReadsEitherOrder(t *testing.T) {
 	}{
 		{"v0.4.1", "", "v0.4.1", ""},
 		{"v0.4.1 --i-mean-it", "", "v0.4.1", "i-mean-it"},
+		{"v0.4.1 --fresh", "", "v0.4.1", "fresh"},
+		{"--fresh stack v0.4.1", "stack", "v0.4.1", "fresh"},
 		{"diff v0.4.1", "diff", "v0.4.1", ""},
 		{"v0.4.1 diff", "diff", "v0.4.1", ""},
 		{"diff", "diff", "", ""},
@@ -47,6 +49,8 @@ func TestReleaseRefusesAFlagTheFormDoesNotTake(t *testing.T) {
 		"v1 --publish":        "release: --publish is a flag it does not take",
 		"push v1 --i-mean-it": "release push: --i-mean-it is a flag it does not take",
 		"diff v1 --from road": "release diff: --from is a flag it does not take",
+		"diff v1 --fresh":     "release diff: --fresh is a flag it does not take",
+		"push v1 --fresh":     "release push: --fresh is a flag it does not take",
 		"v1 --from road":      "release: --from is a flag it does not take",
 	} {
 		call := mustCall(t, "release", strings.Fields(args))

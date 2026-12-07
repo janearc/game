@@ -21,7 +21,7 @@ import (
 )
 
 // gpuHandoffVerb starts a trusted guardian holding a newly acquired Game lane.
-func gpuHandoffVerb(_ repo.Repo, _ config.Config, call pzm.Call) error {
+func gpuHandoffVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 	command := call.Args()
 	if len(command) == 0 {
 		return fmt.Errorf("gpu-handoff needs a trusted guardian command")
@@ -42,7 +42,9 @@ func gpuHandoffVerb(_ repo.Repo, _ config.Config, call pzm.Call) error {
 		defer extra.Close()
 	}
 	here := cwd()
-	held, err := takeLane(context.Background(), gpuLane, lanes.Commanding(here, strings.Join(command, " ")), os.Stderr)
+	run := lanes.Commanding(here, strings.Join(command, " "))
+	held, err := takeLaneIn(context.Background(), lanesOf(cfg), gpuLane,
+		run, os.Stderr)
 	if err != nil {
 		return err
 	}

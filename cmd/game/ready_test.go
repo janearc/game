@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"github.com/janearc/game/internal/repo"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,4 +191,9 @@ func TestReadySeesAttributesStagedButMissingFromWorktree(t *testing.T) {
 	if got := gitAt(t, work, "status", "--porcelain"); got != before {
 		t.Errorf("index or worktree changed: %q to %q", before, got)
 	}
+}
+
+// ready fetches origin into a disposable bare repository, never this checkout.
+func ready(here repo.Repo, base string, out io.Writer) error {
+	return readyAsked(here, base, true, out)
 }

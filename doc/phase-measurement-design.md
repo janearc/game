@@ -1,6 +1,9 @@
 # phase timing for check, release and sweep
 
-this is a design proposal, not an implemented command or flag.
+**Status: proposal.** The 0.5.5 RC implements timing for configured
+commands through [game run --measure](run-measurement.md). Timing the
+individual phases of check, release and sweep is proposed here for a
+future version. This proposal has no assigned release milestone.
 
 A measurement belongs to one Puzzlemouth invocation. Give the command an
 optional recorder created from a `--measure DIR` flag, then pass the recorder

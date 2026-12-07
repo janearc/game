@@ -1,7 +1,6 @@
 package reach
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -145,31 +144,11 @@ func TestATypeNameOfNothingKnown(t *testing.T) {
 	}
 }
 
-// a line with no colon is not a block, and says only that; a line that
-// starts at its colon is a block of a file with no name, outside the
-// module, and is passed over.
-func TestAProfileLineWithNoFileIsReadOrRefused(t *testing.T) {
-	t.Parallel()
-	for _, line := range []string{"3.14,5.2 1 1", "no colon here"} {
-		_, err := blocks(profileOf(line), "example.com/m")
-		if err == nil || errors.Unwrap(err) != nil {
-			t.Errorf("%q: error %v", line, err)
+func TestMalformedBlockDescriptorsAreRefused(t *testing.T) {
+	for _, line := range []string{"no colon here", ":3.14,5.2 1 1", "example.com/m/a.go:three"} {
+		if _, err := blocks(profileOf(line), "example.com/m"); err == nil {
+			t.Errorf("malformed record accepted: %q", line)
 		}
-	}
-	found, err := blocks(profileOf(":3.14,5.2 1 1"), "example.com/m")
-	if err != nil || len(found) != 0 {
-		t.Errorf("a block of no file: %v, %v", found, err)
-	}
-}
-
-// anti: a line with a colon and no block after it is refused, and says
-// why it did not read.
-func TestAntiAProfileLineWithNoBlockSaysWhy(t *testing.T) {
-	t.Parallel()
-	_, err := blocks(profileOf("example.com/m/a/a.go:three"),
-		"example.com/m")
-	if err == nil || errors.Unwrap(err) == nil {
-		t.Errorf("error %v", err)
 	}
 }
 

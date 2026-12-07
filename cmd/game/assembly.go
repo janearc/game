@@ -23,6 +23,7 @@ func stackBuilds(
 	out io.Writer,
 	commit string,
 	modules []string,
+	fresh bool,
 ) error {
 	if count.None(len(modules)) {
 		return nil
@@ -40,7 +41,7 @@ func stackBuilds(
 		if _, err := by(at, "go", "vet", "./..."); err != nil {
 			return err
 		}
-		if err := tests(at, cfg, by, out, false); err != nil {
+		if err := tests(at, cfg, by, out, false, fresh); err != nil {
 			return err
 		}
 	}

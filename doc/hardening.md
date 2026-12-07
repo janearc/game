@@ -20,9 +20,10 @@ semgrep and the Xcode settings pass) are now in dismay. They are not in game.
 
     game aslr go                   build every cmd/*, then check
 
-Each Mach-O is read with `otool -hv`. An `EXECUTE` slice without the `PIE`
-flag fails the check. Dylibs and frameworks are position-independent by
-their filetype and are not asked for the flag. `otool` ships with macOS.
+Game reads thin Mach-O and standard universal binaries with Go's
+`debug/macho`. For swapped or 64-bit universal headers it uses
+`otool -arch all -hv`. Every executable slice must carry the PIE flag.
+Dylibs and framework bundles pass by file type.
 
 ### game leaks
 

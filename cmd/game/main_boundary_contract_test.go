@@ -117,7 +117,7 @@ func TestReleaseChecksPropagatesHardeningFailure(t *testing.T) {
 	}
 	cfg := gamed(t, "lint harden")
 	commands := notRun(t)
-	err := releaseChecks(repoAt(dir), cfg, false, commands, io.Discard)
+	err := releaseChecks(repoAt(dir), cfg, releaseCheckAsk{}, commands, io.Discard)
 	if err == nil {
 		t.Fatal("release accepted an unreadable module")
 	}

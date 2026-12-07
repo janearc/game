@@ -559,3 +559,29 @@ func TestAbbreviationsAreMerged(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestModuleReadsGoDirectiveSyntax(t *testing.T) {
+	tree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tree, "go.mod"), []byte("module\t\"example.com/a\" // module path\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Module(tree); got != "example.com/a" {
+		t.Fatalf("module = %q", got)
+	}
+}
+
+func TestConfigQueriesReturnIndependentValues(t *testing.T) {
+	cfg, err := parsed("target build :: go build ./...\nsweep allow doc paths\n", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := cfg.SweepAllow()
+	allowed["doc"][0] = "changed"
+	delete(allowed, "doc")
+	steps := cfg.Targets()[0].Steps()
+	steps[0].Args()[0] = "wrong"
+	steps[0] = config.Step{}
+	if cfg.Targets()[0].Steps()[0].Args()[0] != "go" || cfg.SweepAllow()["doc"][0] != "paths" {
+		t.Fatal("caller changed the config")
+	}
+}

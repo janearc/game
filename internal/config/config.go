@@ -19,6 +19,10 @@
 // holds what game starts to N processors. a .game's wins over the
 // dotfile's, as every line .game says does.
 //
+// a lane line, `lane operator 2`, is the dotfile's only: a queue of the
+// machine's lanes beside game's own, and the most lanes it opens if the
+// line says. a line that names one of game's own lanes gives it that most.
+//
 // a timeout line, `timeout 30m`, is how long a project's tests may take.
 // game gives it to every go test it starts as -timeout=30m. the value is
 // a go duration above zero. without the line go's own ten minutes stand.
@@ -34,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +47,10 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/lanes"
 )
 
 // Config is every setting game knows. Load reads it from your dotfile
@@ -111,6 +119,8 @@ type Config struct {
 	// timeout is how long the project's tests may take, given to go
 	// test as -timeout. zero means no line: go's own limit stands.
 	timeout time.Duration
+	// lanes are the dotfile's lane lines, in the order said
+	lanes []Lane
 	// floor is the builder's coverage floor, from the dotfile; own is the
 	// project's, from .game, never below floor. coverAllow is the files
 	// the project leaves out of the floor, with why.
@@ -148,11 +158,11 @@ func (hook Hook) Command() string { return hook.command }
 func (hook Hook) Where() string { return hook.where }
 
 // Hooks are the commands to run after a verb, in the order they were said.
-func (cfg Config) Hooks() []Hook { return cfg.hooks }
+func (cfg Config) Hooks() []Hook { return slices.Clone(cfg.hooks) }
 
 // VarEnv is the dotfile's vars as `NAME=VALUE`, for the environment a hook
 // runs in.
-func (cfg Config) VarEnv() []string { return cfg.vars }
+func (cfg Config) VarEnv() []string { return slices.Clone(cfg.vars) }
 
 // Author is your name: sweep and release refuse it in what ships, stick
 // claims a repository with it and needs it, and hooks get it as $author.
@@ -168,14 +178,14 @@ func (cfg Config) Named() string { return cfg.named }
 func (cfg Config) Dotfile() string { return cfg.dotfile }
 
 // Exclude is the path prefixes the sweep leaves alone.
-func (cfg Config) Exclude() []string { return cfg.exclude }
+func (cfg Config) Exclude() []string { return slices.Clone(cfg.exclude) }
 
 // Omit is the files and directories left out of every release.
 func (cfg Config) Omit() []string {
 	if project, ok := cfg.Mine(); ok && project.quiet {
 		return slices.Concat(cfg.omit, []string{".game", ".mutants"})
 	}
-	return cfg.omit
+	return slices.Clone(cfg.omit)
 }
 
 // ExcludeExact is the individual files a quiet project does not sweep.
@@ -188,7 +198,16 @@ func (cfg Config) ExcludeExact() []string {
 
 // SweepAllow is, per file, the kinds of sweep hit the repository means
 // to carry.
-func (cfg Config) SweepAllow() map[string][]string { return cfg.sweepAllow }
+func (cfg Config) SweepAllow() map[string][]string {
+	if cfg.sweepAllow == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(cfg.sweepAllow))
+	for name, kinds := range cfg.sweepAllow {
+		out[name] = slices.Clone(kinds)
+	}
+	return out
+}
 
 // License is the path of the one license every release carries.
 func (cfg Config) License() string { return cfg.license }
@@ -197,32 +216,32 @@ func (cfg Config) License() string { return cfg.license }
 func (cfg Config) ProjectLicense() bool { return cfg.licenseFromProject }
 
 // Lint is the lint as described; none described is no lint.
-func (cfg Config) Lint() []Rule { return cfg.lint }
+func (cfg Config) Lint() []Rule { return slices.Clone(cfg.lint) }
 
 // Targets is the builds described beyond go's own, by name.
-func (cfg Config) Targets() []Target { return cfg.targets }
+func (cfg Config) Targets() []Target { return slices.Clone(cfg.targets) }
 
 // Runs is the things to run, described as targets are.
-func (cfg Config) Runs() []Target { return cfg.runs }
+func (cfg Config) Runs() []Target { return slices.Clone(cfg.runs) }
 
 // Needs is the settings the repository declares it needs.
-func (cfg Config) Needs() []Need { return cfg.needs }
+func (cfg Config) Needs() []Need { return slices.Clone(cfg.needs) }
 
 // Wants is the settings the repository declares it takes when they are
 // set.
-func (cfg Config) Wants() []Want { return cfg.wants }
+func (cfg Config) Wants() []Want { return slices.Clone(cfg.wants) }
 
 // Stack is a stack's members, name and ref, in order.
-func (cfg Config) Stack() []Member { return cfg.stack }
+func (cfg Config) Stack() []Member { return slices.Clone(cfg.stack) }
 
 // Includes is the stacks this one includes, name and ref, in order. Each
 // is a stack of its own, whose members are this stack's.
-func (cfg Config) Includes() []Member { return cfg.includes }
+func (cfg Config) Includes() []Member { return slices.Clone(cfg.includes) }
 
 // Stacked is the config with its stack and its theirs replaced and no
 // includes: the stack with each include's members laid in it.
 func (cfg Config) Stacked(members []Member, theirs []string) Config {
-	cfg.stack, cfg.theirs, cfg.includes = members, theirs, nil
+	cfg.stack, cfg.theirs, cfg.includes = slices.Clone(members), slices.Clone(theirs), nil
 	return cfg
 }
 
@@ -246,17 +265,17 @@ func (member Member) Ref() string { return member.ref }
 
 // Patches is the directories where the stack keeps members' patches
 // beside patches/.
-func (cfg Config) Patches() []string { return cfg.patches }
+func (cfg Config) Patches() []string { return slices.Clone(cfg.patches) }
 
 // GPU is the package patterns, inside the repository, whose tests drive
 // the GPU. A test run that reaches one holds a gpu lane.
-func (cfg Config) GPU() []string { return cfg.gpu }
+func (cfg Config) GPU() []string { return slices.Clone(cfg.gpu) }
 
 // Theirs is the members marked theirs.
-func (cfg Config) Theirs() []string { return cfg.theirs }
+func (cfg Config) Theirs() []string { return slices.Clone(cfg.theirs) }
 
 // Set is your values, from the dotfile only.
-func (cfg Config) Set() map[string]string { return cfg.set }
+func (cfg Config) Set() map[string]string { return maps.Clone(cfg.set) }
 
 // RapidChecks is how many checks a property test runs under game
 // check; zero keeps the library's own default.
@@ -269,6 +288,26 @@ func (cfg Config) Gomaxprocs() int { return cfg.gomaxprocs }
 // Timeout is how long the project's tests may take, as go test's
 // -timeout; zero means no line said, and go's own limit stands.
 func (cfg Config) Timeout() time.Duration { return cfg.timeout }
+
+// Lane is one lane line of the dotfile: the name of a queue of the
+// machine's lanes, and the most lanes it opens, zero when the line does
+// not say.
+//
+//	lane operator 2
+type Lane struct {
+	name string
+	most int
+}
+
+// Name is the queue's name, which is its folder under game/lanes.
+func (lane Lane) Name() string { return lane.name }
+
+// Most is the most lanes the queue opens, or zero when the line does not
+// say and the queue keeps its own.
+func (lane Lane) Most() int { return lane.most }
+
+// Lanes is the dotfile's lane lines, in the order said.
+func (cfg Config) Lanes() []Lane { return slices.Clone(cfg.lanes) }
 
 // Project is one project's block in your dotfile: its remotes and the
 // values it is given.
@@ -312,11 +351,11 @@ func (project Project) DefaultDist() string { return project.defaultDist }
 
 // Roads are the dirty remotes, which take every commit, in the order the
 // block says them.
-func (project Project) Roads() []string { return project.roads }
+func (project Project) Roads() []string { return slices.Clone(project.roads) }
 
 // Dists are the clean remotes, which only a release push sends to, in the
 // order the block says them.
-func (project Project) Dists() []string { return project.dists }
+func (project Project) Dists() []string { return slices.Clone(project.dists) }
 
 // Need is a setting a repository declares it needs, and why. if you
 // haven't set it, game tells you what to set before anything runs. the
@@ -368,7 +407,7 @@ type Target struct {
 func (target Target) Name() string { return target.name }
 
 // Steps is the target's steps, in order.
-func (target Target) Steps() []Step { return target.steps }
+func (target Target) Steps() []Step { return slices.Clone(target.steps) }
 
 // Step is one line of a target: where it runs, and what.
 type Step struct {
@@ -380,7 +419,7 @@ type Step struct {
 func (step Step) Dir() string { return step.dir }
 
 // Args is what the step runs: the program and its arguments.
-func (step Step) Args() []string { return step.args }
+func (step Step) Args() []string { return slices.Clone(step.args) }
 
 // Rule is one line of lint: a name and its arguments. game knows a
 // fixed set of names; what they are set to is whoever's lint this is.
@@ -428,7 +467,7 @@ func perPath(rule Rule) bool {
 }
 
 // Args is the rule's arguments.
-func (rule Rule) Args() []string { return rule.args }
+func (rule Rule) Args() []string { return slices.Clone(rule.args) }
 
 // the places a line's words are read at, defined by the lines that
 // take them: the first word, the second and the third.
@@ -692,15 +731,7 @@ func Module(repo string) string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimSpace(
-				strings.TrimPrefix(line, "module "),
-			)
-		}
-	}
-	return ""
+	return modfile.ModulePath(body)
 }
 
 // last is the project name from a module path. example/v2 is example.
@@ -872,6 +903,7 @@ func (read *reading) fold(got file) {
 	read.each("hook", got.Hook, "", setHook)
 	read.one("gomaxprocs", got.Gomaxprocs, "", setGomaxprocs)
 	read.one("timeout", got.Timeout, "", setTimeout)
+	read.each("lane", got.Lane, "", setLane)
 	for _, block := range got.Project {
 		read.project(block)
 	}
@@ -1154,6 +1186,72 @@ func setTimeout(cfg *Config, at line, _, val string) error {
 	}
 	cfg.timeout = limit
 	return nil
+}
+
+// laneNameMost is the longest a lane's name may be. picked: room for a
+// word or two, short enough to read in a column of the lanes.
+const laneNameMost = 32
+
+// laneShape is what a lane line wants, said when one cannot stand.
+const laneShape = "lane wants a name of up to %d lowercase letters, " +
+	"digits and hyphens, not starting with a hyphen, and if it likes " +
+	"the most lanes its queue opens, a whole number of at least 1: " +
+	"lane operator 2; not %q"
+
+// setLane is "lane NAME" or "lane NAME MOST", a queue of the machine's
+// lanes, in the dotfile only: every game the user runs shares the lanes,
+// so a repository may not change them. a name is said once.
+func setLane(cfg *Config, at line, _, val string) error {
+	if !at.words {
+		return at.errorf("lanes are the machine's, so they are yours " +
+			"to say, in ~/.config/game/config; a repository's .game " +
+			"may not")
+	}
+	name, said, hasMost := strings.Cut(val, " ")
+	most, ok := laneMost(said, hasMost)
+	if !ok || !laneNamed(name) {
+		return at.errorf(laneShape, laneNameMost, val)
+	}
+	if most > lanes.MostLanes {
+		return at.errorf("lane %s asks for %d lanes, and a queue opens "+
+			"%d at most", name, most, lanes.MostLanes)
+	}
+	for _, held := range cfg.lanes {
+		if held.name == name {
+			return at.errorf("lane %s is said twice", name)
+		}
+	}
+	cfg.lanes = append(cfg.lanes, Lane{name: name, most: most})
+	return nil
+}
+
+// laneMost is the most a lane line says, zero when it says none, and
+// whether what it says is a whole number of at least one.
+func laneMost(said string, hasMost bool) (int, bool) {
+	if !hasMost {
+		return count.Nothing, true
+	}
+	most, err := strconv.Atoi(said)
+	whole := err == nil && said == strconv.Itoa(most)
+	return most, whole && count.Positive(most)
+}
+
+// laneNamed is whether a name may be a lane's: lowercase letters, digits
+// and hyphens, not empty, not too long, and not starting with a hyphen,
+// which would read as a flag.
+func laneNamed(name string) bool {
+	if name == "" || len(name) > laneNameMost ||
+		strings.HasPrefix(name, "-") {
+		return false
+	}
+	for _, char := range name {
+		lower := char >= 'a' && char <= 'z'
+		digit := char >= '0' && char <= '9'
+		if !lower && !digit && char != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // setPublic is the old word for dist, which says so.

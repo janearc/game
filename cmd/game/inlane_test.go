@@ -93,7 +93,7 @@ func TestLaneRefusesNoQueueOrNoCommand(t *testing.T) {
 	empty := laneRan(t, dir, "lane", "gpu")
 	_, err := os.Stat(made)
 	if none.code != exitFailed || !strings.Contains(none.errs,
-		`"nowhere" is no queue; the queues are mutants, tests, gpu`) ||
+		`"nowhere" is no queue; the queues are mutants, tests, render, training, gpu`) ||
 		empty.code != exitFailed || !strings.Contains(empty.errs,
 		"lane wants a queue and a command") || err == nil {
 		t.Fatalf("refusals: %q %q, made: %v", none.errs, empty.errs, err)
@@ -319,7 +319,7 @@ func TestNoLaneIsTheErrorBeforeAnythingRuns(t *testing.T) {
 	blocked(t, lanesUnder(t, home))
 	dir := moduleTested(t, true)
 	made := filepath.Join(dir, "made")
-	err := inLanes(dir, []string{testsLane}, lanes.Of(dir),
+	err := inLanes(dir, builtIn, []string{testsLane}, lanes.Of(dir),
 		[]string{"touch", made})
 	if _, statErr := os.Stat(made); err == nil || statErr == nil {
 		t.Fatalf("a command with no lane: %v, made %v", err, statErr)

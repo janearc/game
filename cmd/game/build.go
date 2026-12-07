@@ -47,7 +47,10 @@ func buildWord(
 	coloured bool,
 	executable func() (string, error),
 ) error {
-	word, _, said := verbWord(args)
+	word, rest, said := verbWord(args)
+	if len(rest) != 0 {
+		return fmt.Errorf("build takes one target; unexpected %q", rest[0])
+	}
 	if word != preBuild {
 		if err := beforeBuilding(here, cfg, out); err != nil {
 			return err
@@ -56,7 +59,7 @@ func buildWord(
 	var err error
 	switch {
 	case !said:
-		err = buildBinaries(here, cfg, madeBy(here), run, out, coloured)
+		err = buildAtCurrentTip(here, cfg, madeBy(here), run, out, coloured)
 	case word == "stack":
 		child, bad := selfVerify(executable)
 		if bad != nil {
@@ -94,18 +97,22 @@ func buildWord(
 // is said on out, in its colour when coloured.
 func buildBinaries(here repo.Repo, cfg config.Config, maker string,
 	by runner, out io.Writer, coloured bool) error {
-	entries, err := os.ReadDir(here.Path("cmd"))
-	if err != nil {
-		return fmt.Errorf("no cmd/ directory to build")
+	if _, err := syncClaimedBuild(here, cfg, out); err != nil {
+		return err
 	}
+	return buildAtCurrentTip(here, cfg, maker, by, out, coloured)
+}
+
+// buildAtCurrentTip builds the tree selected before running its pre-build.
+func buildAtCurrentTip(here repo.Repo, cfg config.Config, maker string,
+	by runner, out io.Writer, coloured bool) error {
 	stuck, err := isStuck(here)
 	if err != nil {
 		return err
 	}
-	if stuck {
-		if err := syncBuild(here, cfg, out); err != nil {
-			return err
-		}
+	entries, err := os.ReadDir(here.Path("cmd"))
+	if err != nil {
+		return fmt.Errorf("no cmd/ directory to build")
 	}
 	commit, stamp := stamped(here, maker)
 	if err := makeBin(here.Dir()); err != nil {
@@ -244,33 +251,42 @@ func signGo(dir, program string, by runner, goos string) error {
 	return err
 }
 
+// syncClaimedBuild advances a paired binary build before inputs are selected.
+func syncClaimedBuild(here repo.Repo, cfg config.Config, out io.Writer) (bool, error) {
+	stuck, err := isStuck(here)
+	if err != nil || !stuck {
+		return false, err
+	}
+	return syncBuild(here, cfg, out)
+}
+
 // syncBuild is the fast-forward a build does while the repository is
 // claimed, saying on out what it merged. see README.md, "human-agent
 // pairing".
-func syncBuild(here repo.Repo, cfg config.Config, out io.Writer) error {
+func syncBuild(here repo.Repo, cfg config.Config, out io.Writer) (bool, error) {
 	mine, held := cfg.Mine()
 	roads := mine.Roads()
 	if !held || count.None(len(roads)) {
-		return nil
+		return false, nil
 	}
 	con := consoleOf(out)
 	road, err := roadFor(here, cfg, con)
 	if err != nil {
-		return err
+		return false, err
 	}
 	branch, err := here.Branch()
 	if err != nil {
-		return fmt.Errorf("no branch to sync: %w", err)
+		return false, fmt.Errorf("no branch to sync: %w", err)
 	}
 	tip, moved, err := sticky.Sync(here, road, branch)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if moved {
 		fmt.Fprintf(out, "build: updates from %s merged\n",
 			repo.Short(tip))
 	}
-	return nil
+	return moved, nil
 }
 
 // stickyColour returns the line in a sticky build's colour when coloured,

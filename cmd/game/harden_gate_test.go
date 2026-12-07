@@ -27,7 +27,7 @@ func TestReleaseRefusesHardenFindingsUnlessMeant(t *testing.T) {
 	work := cleaned(t, "root", map[string]string{"a.go": setuidGo})
 	standTools(t, "staticcheck")
 	var out bytes.Buffer
-	err := releaseChecks(work, hardened(t), false, (&asked{}).run, &out)
+	err := releaseChecks(work, hardened(t), releaseCheckAsk{}, (&asked{}).run, &out)
 	if err == nil || !strings.HasPrefix(err.Error(), "refused: the lint found") {
 		t.Errorf("not meant: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestReleaseRefusesHardenFindingsUnlessMeant(t *testing.T) {
 		t.Errorf("said %q", out.String())
 	}
 	stand := &asked{}
-	if err := releaseChecks(work, hardened(t), true, stand.run,
+	if err := releaseChecks(work, hardened(t), releaseCheckAsk{mean: true}, stand.run,
 		&bytes.Buffer{}); err != nil {
 		t.Errorf("meant: %v", err)
 	}
@@ -52,20 +52,20 @@ func TestReleaseRunsTheHardenLayersBeyondSource(t *testing.T) {
 	standTools(t, "staticcheck")
 	var out bytes.Buffer
 	stand := &asked{}
-	err := releaseChecks(work, hardened(t), false, stand.run, &out)
+	err := releaseChecks(work, hardened(t), releaseCheckAsk{}, stand.run, &out)
 	if err == nil || !strings.HasPrefix(err.Error(), "refused: harden found") ||
 		!strings.Contains(out.String(), "gosec did not run") {
 		t.Errorf("gosec out: %v, said %q", err, out.String())
 	}
 	out.Reset()
-	err = releaseChecks(work, hardened(t), true, stand.run, &out)
+	err = releaseChecks(work, hardened(t), releaseCheckAsk{mean: true}, stand.run, &out)
 	if err != nil || !strings.Contains(out.String(), "gosec did not run") ||
 		!strings.Contains(out.String(), "harden found 2, and you meant it") {
 		t.Errorf("gosec out, meant: %v, said %q", err, out.String())
 	}
 	standTools(t, "staticcheck", "gosec", "govulncheck")
 	stand = &asked{gives: map[string]string{"gosec": `{"Issues":[]}`}}
-	if err := releaseChecks(work, hardened(t), false, stand.run,
+	if err := releaseChecks(work, hardened(t), releaseCheckAsk{}, stand.run,
 		&bytes.Buffer{}); err != nil {
 		t.Errorf("clean: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestReleaseRunsTheHardenLayersBeyondSource(t *testing.T) {
 		t.Errorf("asked %q", stand.said)
 	}
 	stand = &asked{}
-	if err := releaseChecks(work, unhardened(), false, stand.run,
+	if err := releaseChecks(work, unhardened(), releaseCheckAsk{}, stand.run,
 		&bytes.Buffer{}); err != nil {
 		t.Errorf("without harden: %v", err)
 	}

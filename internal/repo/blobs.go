@@ -88,12 +88,45 @@ func (here Repo) Blobs(
 func (here Repo) BlobsExcept(
 	rev string, exclude, exact []string, each func(path, body string) error,
 ) error {
+	return here.blobsWhere(rev, exclude, func(path string) bool {
+		return !slices.Contains(exact, path)
+	}, each)
+}
+
+// BlobsNamed is BlobsExcept for only the paths named: the files at the
+// revision that are in named and not in exact, and under no exclude
+// prefix. a name the tree does not hold is passed over, and an empty
+// list names nothing.
+//
+// the tree is listed whole but only the files named are read.
+func (here Repo) BlobsNamed(
+	rev string,
+	named, exclude, exact []string,
+	each func(path, body string) error,
+) error {
+	wanted := make(map[string]bool, len(named))
+	for _, path := range named {
+		wanted[path] = true
+	}
+	return here.blobsWhere(rev, exclude, func(path string) bool {
+		return wanted[path] && !slices.Contains(exact, path)
+	}, each)
+}
+
+// blobsWhere gives each file at a revision that keep wants, less those
+// under an exclude prefix, to each, in ls-tree's order.
+func (here Repo) blobsWhere(
+	rev string,
+	exclude []string,
+	keep func(path string) bool,
+	each func(path, body string) error,
+) error {
 	listed, err := here.entries(rev, exclude)
 	if err != nil {
 		return err
 	}
 	listed = slices.DeleteFunc(listed, func(file entry) bool {
-		return slices.Contains(exact, file.path)
+		return !keep(file.path)
 	})
 	var ask strings.Builder
 	for _, file := range listed {

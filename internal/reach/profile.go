@@ -1,15 +1,12 @@
 package reach
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/coverprofile"
 )
-
-// modeLine begins the first line of a cover profile.
-const modeLine = "mode: "
 
 // block is one block of a cover profile: its file under the module,
 // where it starts, and whether it ran.
@@ -23,41 +20,21 @@ type block struct {
 // file:line.col,line.col statements count. a block of a file outside
 // the module is passed over.
 func blocks(profile, module string) ([]block, error) {
-	lines := strings.Split(strings.TrimSpace(profile), "\n")
-	if !strings.HasPrefix(lines[count.First], modeLine) {
-		return nil, fmt.Errorf("not a cover profile: %q",
-			lines[count.First])
+	profiles, err := coverprofile.Read(strings.NewReader(profile))
+	if err != nil {
+		return nil, err
 	}
 	var got []block
-	for _, line := range lines[count.One:] {
-		one, inside, err := blockOf(line, module)
-		if err != nil {
-			return nil, err
+	for _, p := range profiles {
+		file, inside := strings.CutPrefix(p.FileName, module+"/")
+		if !inside {
+			continue
 		}
-		if inside {
-			got = append(got, one)
+		for _, b := range p.Blocks {
+			got = append(got, block{file, place{b.StartLine, b.StartCol}, b.Count > 0})
 		}
 	}
 	return got, nil
-}
-
-// blockOf reads one line of a profile, and whether its file is in the
-// module.
-func blockOf(line, module string) (block, bool, error) {
-	at := strings.LastIndex(line, ":")
-	if at < count.Nothing {
-		return block{}, false, fmt.Errorf("not a block: %q", line)
-	}
-	var from, to place
-	var statements, ran int
-	_, err := fmt.Sscanf(line[count.Next(at):], "%d.%d,%d.%d %d %d",
-		&from.line, &from.col, &to.line, &to.col, &statements, &ran)
-	if err != nil {
-		return block{}, false, fmt.Errorf("not a block: %q: %w", line,
-			err)
-	}
-	file, inside := strings.CutPrefix(line[:at], module+"/")
-	return block{file, from, count.Positive(ran)}, inside, nil
 }
 
 // functionsOf is what blocks say of the functions: those with a block

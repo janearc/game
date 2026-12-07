@@ -30,7 +30,7 @@ func numberHeld(test *testing.T, name string) float64 {
 	if err != nil {
 		test.Fatal(err)
 	}
-	return number.Value
+	return number.Value()
 }
 
 // drawing's kinds of change, as a drawn mutant is given one.

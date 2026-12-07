@@ -56,7 +56,33 @@ type Run func(dir, name string, args ...string) (string, error)
 type through struct{ run Run }
 
 // Go is the go command on the path.
-func Go() Lister { return Through(execute) }
+func Go() Lister { return native{through{run: execute}} }
+
+// native streams the package graph; the small go env replies use the usual runner.
+type native struct{ through }
+
+func (native) List(dir string) ([]Package, error) {
+	cmd := exec.Command("go", "list", "-deps", "-test", fields, "./...")
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	pkgs, decodeErr := decode(out)
+	if decodeErr != nil {
+		// Drain the rest before Wait so a producer writing more data can finish.
+		_, _ = io.Copy(io.Discard, out)
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, errors.Join(decodeErr, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(stderr.String())))
+	}
+	return pkgs, decodeErr
+}
 
 // Through is a Lister that asks go by run, as game's check runs go.
 func Through(run Run) Lister { return through{run: run} }

@@ -396,3 +396,9 @@ func TestHowChosenFollowsChoosesOrderWithSeveralDists(t *testing.T) {
 		t.Errorf("with the variable: %q", got)
 	}
 }
+
+// guardScript is the pre-push hook that refuses a push to dist unless it
+// carries the release push's mark.
+func guardScript(dist string) string {
+	return guardScriptTargets(dist, []string{dist})
+}

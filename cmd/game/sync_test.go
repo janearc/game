@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"github.com/janearc/game/internal/config"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -220,4 +222,14 @@ func TestPullFetchDoesNotUpdateTrackingRefs(t *testing.T) {
 	if got != "" {
 		t.Fatalf("fetch updated %s", got)
 	}
+}
+
+// pullRoad takes this branch's tip from the chosen road, fast-forward only.
+func pullRoad(here repo.Repo, cfg config.Config, out io.Writer) error {
+	return pullRoadAsked(here, cfg, out, pullAsk{})
+}
+
+// mergeBranch lets git make a merge commit and leaves conflicts to resolve.
+func mergeBranch(here repo.Repo, branch string, out io.Writer) error {
+	return mergeBranchAsked(here, branch, false, out)
 }

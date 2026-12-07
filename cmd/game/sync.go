@@ -103,11 +103,6 @@ func stillAt(here repo.Repo, branch, commit string) error {
 	return nil
 }
 
-// pullRoad takes this branch's tip from the chosen road, fast-forward only.
-func pullRoad(here repo.Repo, cfg config.Config, out io.Writer) error {
-	return pullRoadAsked(here, cfg, out, pullAsk{})
-}
-
 // pullRoadAsked fetches a pinned road tip and applies only the requested
 // operation after checking the checkout has not moved during the fetch.
 func pullRoadAsked(here repo.Repo, cfg config.Config, out io.Writer,
@@ -240,11 +235,6 @@ func mergeVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
 		return fmt.Errorf("merge needs one local branch name")
 	}
 	return mergeBranchAsked(here, args[0], call.On("sign"), call.Out())
-}
-
-// mergeBranch lets git make a merge commit and leaves conflicts to resolve.
-func mergeBranch(here repo.Repo, branch string, out io.Writer) error {
-	return mergeBranchAsked(here, branch, false, out)
 }
 
 // mergeBranchAsked signs a new merge commit only when explicitly requested.

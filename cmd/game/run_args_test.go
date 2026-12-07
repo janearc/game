@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"github.com/janearc/game/internal/config"
+	"github.com/janearc/game/internal/repo"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,4 +179,13 @@ func TestRunCommandTwiceGivesEachCallItsOwnExtras(t *testing.T) {
 		second.out != "<fixed>\n<two>\n" {
 		t.Errorf("first %q, second %q", first.out, second.out)
 	}
+}
+
+// runNamed runs a named run in your terminal, without tmux's variables.
+// extra goes after the configured arguments of the run's last step; the
+// steps before it run as configured.
+func runNamed(here repo.Repo, cfg config.Config, name string,
+	extra []string,
+) error {
+	return runMeasured(here, cfg, name, extra, "")
 }

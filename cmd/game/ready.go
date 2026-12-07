@@ -50,11 +50,6 @@ func readyVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
 	return readyAsked(here, branch, call.On("all"), call.Out())
 }
 
-// ready fetches origin into a disposable bare repository, never this checkout.
-func ready(here repo.Repo, base string, out io.Writer) error {
-	return readyAsked(here, base, true, out)
-}
-
 // readyAsked shows unmerged tips by default and all tips when asked.
 func readyAsked(here repo.Repo, base string, all bool, out io.Writer) error {
 	if base == "" || strings.HasPrefix(base, "-") ||

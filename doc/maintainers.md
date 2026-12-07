@@ -239,6 +239,7 @@ either has changed after preparation, the preview can differ from what
   non-Game hook is left alone, and Game says the dist is not guarded here
 - no `.game` below the top says an `omit`, `exclude` or `sweep allow`
   line the top's `.game` does not cover (above)
+- the flat release tree passes the sweep before checks and test targets
 - every setting `.game` needs is set
 - lint at zero findings; `--i-mean-it` releases over them
 - `game check`, in a Go module, and every target named `test` or
@@ -255,9 +256,9 @@ capture matched that commit.
 
 then it fetches the dist's main and prepares the tree without the `omit`
 paths. it makes one commit on that main as its parent, or reuses main if its
-tree already matches. it sweeps the release tree and
-your config's setting values for fixed patterns, the never-words and the
-author. it does not sweep the road's history. any hit refuses the release.
+tree already matches. it sweeps the release tree again for fixed patterns,
+the never-words, the author and your config's setting values. it does not
+sweep the road's history. any hit refuses the release.
 
 the guard is a convenience, not a security boundary. it compares the push
 destination with the selected dist and its current push URLs, and re-resolves
@@ -332,3 +333,19 @@ containing sibling checkouts `celestial` and `celestial-data`:
 then the same again for what requires celestial-data, and so on up. a
 project released before its member's new version is out requires the old
 one, and its release says so to everyone who takes it.
+
+## Pairing with concurrent builders
+
+Game publishes a branch and its claim in one atomic push. The claim lives
+at `refs/game/pairing`. The road must support atomic multi-ref pushes
+and allow writes to that namespace. Upgrade all writers before relying
+on exclusive concurrent claims. Game still recognizes existing claims on
+branches. If publication fails, the local commit can be retried with
+`game push`.
+
+## Checking patch applicability
+
+`game patch --check-applicability NAME` refreshes the member clone in
+`bin/patch/NAME` and checks that the series applies. The older spelling
+`--dry` does the same work. `game patch --dry-run NAME` previews the
+command without refreshing the clone.

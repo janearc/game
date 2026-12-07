@@ -1,7 +1,9 @@
 package repo_test
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,7 +100,8 @@ func TestExecStartsInTheDirectoryGiven(t *testing.T) {
 func TestExecRefusalNamesTheCommandAndStderr(t *testing.T) {
 	asGit(t)
 	_, err := repo.Exec().Run("", "", nil, []string{"fail", "x"})
-	if err == nil || err.Error() != "git fail x: it said no" {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != exitStatus || !strings.Contains(err.Error(), "git fail x: it said no") {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -103,7 +103,7 @@ func TestAPackageChangedBetweenKeyingAndCopyingIsNeitherFiledNorReused(
 	made := evidence.Outcome{Package: "pkg", Sum: "ab",
 		Mutant: keep.sumOf(mutant, was), Name: mutant.Name(),
 		State: "killed"}
-	if err := keep.store.PutOutcome(made); err != nil {
+	if _, err := keep.store.FileOutcome(made); err != nil {
 		t.Fatal(err)
 	}
 	if _, reusable := keep.know(mutant); !reusable {
@@ -196,7 +196,7 @@ func TestBareAgainReadsTheSurvivorsOfEveryRun(t *testing.T) {
 		{Sum: "bb", Mutant: "05", Name: "n2", State: "killed", When: later},
 	} {
 		made.Package = "pkg"
-		if err := keep.store.PutOutcome(made); err != nil {
+		if _, err := keep.store.FileOutcome(made); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -228,7 +228,7 @@ func TestBareAgainWithAllSurvivorsKilledIsEmptyAndNothingFiledIsAnError(
 			When: time.Unix(2, 0).UTC()},
 	} {
 		made.Package = "pkg"
-		if err := keep.store.PutOutcome(made); err != nil {
+		if _, err := keep.store.FileOutcome(made); err != nil {
 			t.Fatal(err)
 		}
 	}

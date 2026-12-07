@@ -22,18 +22,6 @@ func TestGameToolDeclarationsAreSound(t *testing.T) {
 	}
 }
 
-func TestNormalizePzmArgsKeepsLegacyNames(t *testing.T) {
-	args := []string{"who", "stack", "-from=dist", "-i-mean-it", "-o", "sample"}
-	want := []string{"history", "stack", "--from=dist", "--i-mean-it", "-o", "sample"}
-	if got := normalizePzmArgs(args); !slices.Equal(got, want) {
-		t.Fatalf("normalized %q, want %q", got, want)
-	}
-	args = []string{"leaks", "go", "--", "-from"}
-	if got := normalizePzmArgs(args); !slices.Equal(got, args) {
-		t.Fatalf("arguments after separator changed: %q", got)
-	}
-}
-
 // capturedCall is the call a verb was run with.
 type capturedCall struct {
 	call pzm.Call
@@ -45,29 +33,30 @@ func (captured *capturedCall) run(_ repo.Repo, _ config.Config, call pzm.Call) e
 	return nil
 }
 
-func captureTool(t *testing.T, described pzmVerb, captured *capturedCall) *pzm.Tool {
-	t.Helper()
-	invocation := pzmInvocation{dir: t.TempDir(), whose: t.TempDir(), home: t.TempDir()}
-	return captureToolAt(t, invocation, described, captured)
-}
-
 func captureToolAt(
 	t *testing.T,
 	invocation pzmInvocation,
-	described pzmVerb,
+	name string,
 	captured *capturedCall,
 ) *pzm.Tool {
 	t.Helper()
-	described.do = captured.run
-	tool := pzm.New("game", "test", "", "", "", "")
-	declared := declaredPzmVerb{invocation: invocation, described: described}
-	flags := make([]pzm.Flag, count.Nothing, len(described.flags))
-	for _, flag := range described.flags {
-		flags = append(flags, flag.declare())
+	for _, described := range pzmVerbs() {
+		if described.name != name {
+			continue
+		}
+		described.do = captured.run
+		tool := pzm.New("game", "test", "", "", "", "")
+		declared := declaredPzmVerb{invocation: invocation, described: described}
+		flags := make([]pzm.Flag, count.Nothing, len(described.flags))
+		for _, flag := range described.flags {
+			flags = append(flags, flag.declare())
+		}
+		tool.Verb(pv.Name(described.name), pv.NoShort, "captures arguments",
+			"page", "Example_capture", described.facts, declared.run, flags...)
+		return tool
 	}
-	tool.Verb(pv.Name(described.name), pv.NoShort, "captures arguments",
-		"page", "Example_capture", described.facts, declared.run, flags...)
-	return tool
+	t.Fatalf("no verb %q", name)
+	return nil
 }
 
 func TestPzmTakesReleaseFlagsBeforeOrAfterItsWords(t *testing.T) {
@@ -77,11 +66,10 @@ func TestPzmTakesReleaseFlagsBeforeOrAfterItsWords(t *testing.T) {
 		{"release", "stack", "-i-mean-it", "v1", "--from=road"},
 	} {
 		captured := &capturedCall{}
-		described := pzmVerb{name: "release", facts: readFacts(pv.Light),
-			flags: releasePzmFlags}
-		tool := captureTool(t, described, captured)
+		invocation := pzmInvocation{dir: t.TempDir(), whose: t.TempDir(), home: t.TempDir()}
+		tool := captureToolAt(t, invocation, "release", captured)
 		var out, errs bytes.Buffer
-		code := tool.RunWith(normalizePzmArgs(args), strings.NewReader(""), &out, &errs)
+		code := tool.RunWith(args, strings.NewReader(""), &out, &errs)
 		if code != exitOK {
 			t.Fatalf("%q: pzm exit %d: %s", args, code, errs.String())
 		}
@@ -102,8 +90,7 @@ func TestPzmPropagatesConfigFailure(t *testing.T) {
 	}
 	invocation := pzmInvocation{dir: t.TempDir(), whose: home, home: home}
 	captured := &capturedCall{}
-	described := pzmVerb{name: "check", facts: readFacts(pv.Light)}
-	tool := captureToolAt(t, invocation, described, captured)
+	tool := captureToolAt(t, invocation, "check", captured)
 	var out, errs bytes.Buffer
 	code := tool.RunWith([]string{"check"}, strings.NewReader(""), &out, &errs)
 	if code != exitFailed || captured.ran {
@@ -119,12 +106,11 @@ func TestPzmPropagatesSettleFailure(t *testing.T) {
 	t.Setenv("TOKEN", "")
 	invocation := pzmInvocation{dir: dir, whose: home, home: home}
 	captured := &capturedCall{}
-	described := pzmVerb{name: "build", facts: readFacts(pv.Light)}
-	tool := captureToolAt(t, invocation, described, captured)
+	tool := captureToolAt(t, invocation, "build", captured)
 	var out, errs bytes.Buffer
 	code := tool.RunWith([]string{"build"}, strings.NewReader(""), &out, &errs)
-	if code != exitFailed || captured.ran {
-		t.Fatalf("settle failure: code %d, ran %v", code, captured.ran)
+	if code != exitFailed || captured.ran || !strings.Contains(errs.String(), "set NAME value") {
+		t.Fatalf("settle failure: code %d, ran %v, error %q", code, captured.ran, errs.String())
 	}
 }
 
@@ -190,6 +176,31 @@ func TestPzmDryRunWritesNothing(t *testing.T) {
 		if code != exitOK || out.String() != "would run game "+described.name+"\n" {
 			t.Fatalf("%s dry run: code %d, out %q, errs %q",
 				described.name, code, out.String(), errs.String())
+		}
+	}
+}
+
+func TestMutantsCompatibilityPreservesFlagValues(t *testing.T) {
+	for _, tc := range []struct {
+		args          []string
+		given         bool
+		again, report string
+	}{
+		{[]string{"mutants", "--again", "--workers", "1"}, true, "", ""},
+		{[]string{"mutants", "-again", "report.txt"}, true, "report.txt", ""},
+		{[]string{"mutants", "--again=-report.txt"}, true, "-report.txt", ""},
+		{[]string{"mutants", "--report", "--again"}, false, "", "--again"},
+	} {
+		var out, errs bytes.Buffer
+		captured := &capturedCall{}
+		invocation := pzmInvocation{dir: t.TempDir(), whose: t.TempDir(), home: t.TempDir()}
+		tool := captureToolAt(t, invocation, "mutants", captured)
+		if code := tool.RunWith(tc.args, nil, &out, &errs); code != exitOK || !captured.ran {
+			t.Fatalf("%q: exit %d, %s", tc.args, code, errs.String())
+		}
+		call := captured.call
+		if call.Given("again") != tc.given || call.Value("again") != tc.again || call.Value("report") != tc.report {
+			t.Errorf("%q: again=%v:%q report=%q", tc.args, call.Given("again"), call.Value("again"), call.Value("report"))
 		}
 	}
 }

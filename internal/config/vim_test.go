@@ -40,11 +40,11 @@ func known(t *testing.T, line, kinds string) []string {
 func keysDeclared() []string {
 	var keys []string
 	for _, setting := range config.Settings() {
-		if setting.Key != "public" {
-			keys = append(keys, setting.Key)
+		if setting.Key() != "public" {
+			keys = append(keys, setting.Key())
 		}
-		for _, inside := range setting.In {
-			keys = append(keys, inside.Key)
+		for _, inside := range setting.In() {
+			keys = append(keys, inside.Key())
 		}
 	}
 	return keys

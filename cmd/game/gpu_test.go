@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -70,36 +69,6 @@ func TestARunGoListCannotAnswerForTakesTheGPU(t *testing.T) {
 	}
 }
 
-// go test's package patterns are the words that begin with a dot or the
-// module's path; with none, the folder's own package.
-func TestTestPackagesAreThePatternsAmongTheArguments(t *testing.T) {
-	t.Parallel()
-	got := testPackages([]string{"-run", "TestX", "./psf", "-count=1",
-		"example.com/g/uses", "-v", "../other"}, "example.com/g")
-	want := []string{"./psf", "example.com/g/uses", "../other"}
-	if !slices.Equal(got, want) {
-		t.Errorf("packages %q, want %q", got, want)
-	}
-	none := testPackages([]string{"-run", "TestX"}, "")
-	if !slices.Equal(none, []string{"."}) {
-		t.Errorf("no package named: %q", none)
-	}
-}
-
-// a flag's value that begins with a dot is the flag's, not a package:
-// -bench ., -run ., -o ./bin, in one dash or two, test. or not. a flag
-// that says its value after an equals sign takes no next word.
-func TestAFlagsValueIsNoPackage(t *testing.T) {
-	t.Parallel()
-	got := testPackages([]string{"-bench", ".", "--run", ".",
-		"-test.o", "./bin/x.test", "-count=1", "./kept", "-v",
-		"./also"}, "")
-	want := []string{"./kept", "./also"}
-	if !slices.Equal(got, want) {
-		t.Errorf("packages %q, want %q", got, want)
-	}
-}
-
 // a check, or a game test, whose tests reach the GPU waits for the gpu
 // lane after the tests lane; one whose tests do not takes none.
 func TestATestRunThatReachesTheGPUWaitsForItsLane(t *testing.T) {
@@ -111,7 +80,35 @@ func TestATestRunThatReachesTheGPUWaitsForItsLane(t *testing.T) {
 	if !waitedForGPU(t, dir, "test", "--", "-count=1", "./uses") {
 		t.Error("game test of ./uses did not wait for the gpu lane")
 	}
-	if waitedForGPU(t, dir, "test", "--", "-count=1", "./plain") {
+	if waitedForGPU(t, dir, "test", "--", "./plain") {
 		t.Error("game test of ./plain waited for the gpu lane")
+	}
+}
+
+func TestLaneDiscoveryMatchesGoSelection(t *testing.T) {
+	dir := gpuModule(t)
+	write(t, filepath.Join(dir, "root.go"), "package g\n")
+	write(t, filepath.Join(dir, "plain", "tagged.go"), "//go:build draw\n\npackage plain\nimport _ \"example.com/g/gpu\"\n")
+	for _, tc := range []struct {
+		args []string
+		gpu  bool
+	}{
+		{[]string{"all"}, true},
+		{[]string{"-tags", "draw", "./plain"}, true},
+		{[]string{"./plain", "-v", "literal", "-tags=draw"}, true},
+		{[]string{"./plain", "-args", "./uses"}, true},
+		{[]string{"./plain"}, false},
+		{[]string{"./plain/plain.go"}, true},
+		{nil, false},
+		{[]string{"./plain", "-unknown-option"}, true},
+		{[]string{"-test.fuzzcachedir", "/tmp", "./plain"}, true},
+		{[]string{"-C", "/tmp", "./plain"}, true},
+		{[]string{"-tags"}, true},
+		{[]string{"---count=1", "./plain"}, true},
+	} {
+		var errs bytes.Buffer
+		if got := reachesGPU(dir, []string{"./gpu"}, tc.args, &errs); got != tc.gpu {
+			t.Errorf("%q: GPU=%t, want %t (%s)", tc.args, got, tc.gpu, &errs)
+		}
 	}
 }

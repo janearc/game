@@ -11,6 +11,9 @@ import (
 // the declaration, and the program never does.
 func Settings() []pzm.Setting { return schema.Settings() }
 
+// LaneNamed is whether a name may be a lane's, as a lane line is held to.
+func LaneNamed(name string) bool { return laneNamed(name) }
+
 // FoldGame5 reads a repository's .game5 into cfg as Load does, so a test
 // can give it a repository Load would refuse before reaching it.
 func FoldGame5(cfg *Config, repo, home string) error {

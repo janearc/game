@@ -27,7 +27,7 @@ func TestAnOutcomeIsFiledAndReadBack(t *testing.T) {
 	store, repo := open(t)
 	want := outcomeOf(mutantOne, "killed")
 	want.Failing = "TestF"
-	if err := store.PutOutcome(want); err != nil {
+	if _, err := store.FileOutcome(want); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := store.GetOutcome(pkgA, sumOne, mutantOne)
@@ -51,7 +51,7 @@ func TestASurvivorIsNotReplacedByALaterKill(t *testing.T) {
 	t.Parallel()
 	store, _ := open(t)
 	for _, state := range []string{"survived", "killed"} {
-		if err := store.PutOutcome(outcomeOf(mutantOne, state)); err != nil {
+		if _, err := store.FileOutcome(outcomeOf(mutantOne, state)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,7 +73,7 @@ func TestAnOutcomeOfLowerRankDoesNotReplaceOneOfHigher(t *testing.T) {
 		{"timed out", "survived"},
 	}
 	for _, step := range steps {
-		if err := store.PutOutcome(outcomeOf(mutantOne, step.put)); err != nil {
+		if _, err := store.FileOutcome(outcomeOf(mutantOne, step.put)); err != nil {
 			t.Fatal(err)
 		}
 		got, _, _ := store.GetOutcome(pkgA, sumOne, mutantOne)
@@ -89,7 +89,7 @@ func TestAnOutcomeOfLowerRankDoesNotReplaceOneOfHigher(t *testing.T) {
 func TestOutcomesAreKeptByKeyAndMutant(t *testing.T) {
 	t.Parallel()
 	store, _ := open(t)
-	if err := store.PutOutcome(outcomeOf(mutantOne, "killed")); err != nil {
+	if _, err := store.FileOutcome(outcomeOf(mutantOne, "killed")); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := store.GetOutcome(pkgA, sumTwo, mutantOne); ok {
@@ -105,7 +105,7 @@ func TestOutcomesAreKeptByKeyAndMutant(t *testing.T) {
 func TestAStoppedMutantIsNotAnOutcome(t *testing.T) {
 	t.Parallel()
 	store, _ := open(t)
-	if err := store.PutOutcome(outcomeOf(mutantOne, "stopped")); err == nil {
+	if _, err := store.FileOutcome(outcomeOf(mutantOne, "stopped")); err == nil {
 		t.Error("a stopped mutant was filed")
 	}
 	if all, _ := store.Outcomes(pkgA, sumOne); len(all) != 0 {
@@ -118,7 +118,7 @@ func TestAStoppedMutantIsNotAnOutcome(t *testing.T) {
 func TestADamagedOutcomeIsAWarningAndTheFolderIsPassedOver(t *testing.T) {
 	t.Parallel()
 	store, repo := open(t)
-	if err := store.PutOutcome(outcomeOf(mutantOne, "killed")); err != nil {
+	if _, err := store.FileOutcome(outcomeOf(mutantOne, "killed")); err != nil {
 		t.Fatal(err)
 	}
 	bad := filepath.Join(repo, ".game5", "testing", "results", pkgA,
@@ -154,7 +154,7 @@ func TestADamagedOutcomeIsAWarningAndTheFolderIsPassedOver(t *testing.T) {
 func TestAGoodOutcomeIsNotReplacedAsIfDamaged(t *testing.T) {
 	t.Parallel()
 	store, _ := open(t)
-	if err := store.PutOutcome(outcomeOf(mutantOne, "survived")); err != nil {
+	if _, err := store.FileOutcome(outcomeOf(mutantOne, "survived")); err != nil {
 		t.Fatal(err)
 	}
 	written, err := store.FileOutcome(outcomeOf(mutantOne, "killed"))

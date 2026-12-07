@@ -71,10 +71,14 @@ configured never-words list, a fresh build works but cannot prepare a release.
 [set that up and rebuild](getting-started.md#2-game-config) before using it to
 release a project.
 
-install copies the running binary to `~/.local/bin/game`, replacing an
+In Game’s own module, or outside a Go module, install copies the running
+binary to `~/.local/bin/game`, replacing an
 existing file there. put `~/.local/bin` on your PATH. `--dir DIR` chooses
 another directory; `GAME_INSTALL_DIR` supplies the default when `--dir`
-is absent. install copies a binary; it does not build one.
+is absent. In another Go module, install copies each previously built
+`bin/NAME` for the directories under `cmd/`. Run `game build` first.
+A missing binary stops installation during preflight. A later I/O
+error can leave earlier commands installed.
 
 ```sh
 bin/game install --dir "$HOME/bin"
@@ -220,6 +224,15 @@ game mutants
 
 lint applies the configured rules. sweep checks for things that should not
 ship, such as configured never-words and paths.
+
+both take `--since REV`, to check a push in seconds. `game lint --since
+origin/main` reads only the files added or modified between that revision
+and HEAD, and runs staticcheck only on the packages that hold a changed go
+file.
+
+`game sweep --since origin/main` reads only those files of the tree it
+sweeps. a file deleted since REV is not read. a revision git cannot find
+is refused, by name. without `--since` nothing changes.
 
 `game mutants` is the command for the mutation run, and it takes no flags
 to do the right thing: it measures each package's suite and gives its
@@ -390,6 +403,15 @@ game release push v1.2.3 --publish --dry-run
 `diff` compares the committed HEAD tree with the dist, not uncommitted edits.
 `release` runs its checks and prepares one flat commit under a local release
 ref; it does **not** publish.
+
+Go may reuse successful package tests from its own cache, so edits to docs
+and some comments can leave test results reusable. Go reruns tests when the
+test build, applicable flags, or inputs it records change. Go reports
+reused results as `(cached)`. Coverage floors still apply, and configured
+test targets still run their commands. Use
+`game release TAG --fresh` or `game release stack TAG --fresh` when the tests
+depend on services, subprocess inputs, files outside the module, or
+environment variables read during package initialization.
 
 Preparation can install a pre-push hook, format Go files and write test or
 build evidence before checking that the tree is clean, so it is not a

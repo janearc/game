@@ -190,9 +190,50 @@ func TestLaneBoardShowsEveryQueue(t *testing.T) {
 	// the gpu queue keeps to one lane; the others may open three
 	want := "mutants: 1 lane, 0 running, 0 waiting, at most 3\n" +
 		"tests: 1 lane, 0 running, 0 waiting, at most 3\n" +
+		"render: 1 lane, 0 running, 0 waiting, at most 3\n" +
+		"training: 1 lane, 0 running, 0 waiting, at most 1\n" +
 		"gpu: 1 lane, 0 running, 0 waiting, at most 1\n"
 	if err != nil || got != want {
 		t.Fatalf("game lanes with nothing running: %v\n%s", err, got)
+	}
+}
+
+// leastIn writes a least file into the queue of that kind under the
+// test's HOME.
+func leastIn(t *testing.T, kind, text string) {
+	t.Helper()
+	dir, err := laneFolder(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, laneFolder0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "least"), []byte(text),
+		fileMode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLaneBoardShowsALeast(t *testing.T) {
+	freshHome(t)
+	leastIn(t, testsLane, "2\n")
+	got, err := board(t)
+	if err != nil || !strings.Contains(got, "tests: 2 lanes, 0 running, "+
+		"0 waiting, at least 2, at most 3\n") {
+		t.Fatalf("game lanes with a least of two: %v\n%s", err, got)
+	}
+}
+
+func TestAntiLaneBoardHoldsALeastToTheGpuQueuesOneLane(t *testing.T) {
+	freshHome(t)
+	leastIn(t, gpuLane, "2")
+	got, err := board(t)
+	if err != nil || !strings.Contains(got, "gpu: 1 lane, 0 running, "+
+		"0 waiting, at most 1\n  the gpu queue's least of 2 is above its "+
+		"most of 1, so it keeps 1 lane open\n") {
+		t.Fatalf("game lanes with a least above the gpu's most: %v\n%s", err,
+			got)
 	}
 }
 

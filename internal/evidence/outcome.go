@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -92,18 +93,7 @@ func outcomeName(pkg, sum, mutant string) (string, error) {
 	return path.Join(dir, mutant+ending), nil
 }
 
-// PutOutcome files a mutant's outcome. one already filed is left as it
-// is, and that is not an error, except that an outcome of a higher
-// rank replaces it: a survivor over a kill, a kill over a broken one.
-//
-// a filed file that cannot be read is replaced.
-func (store *Store) PutOutcome(made Outcome) error {
-	_, err := store.FileOutcome(made)
-	return err
-}
-
-// FileOutcome is PutOutcome, and says whether it wrote a file: false
-// when what was filed already stands.
+// FileOutcome keeps the strongest verdict observed and reports whether it wrote.
 func (store *Store) FileOutcome(made Outcome) (bool, error) {
 	where, err := outcomeName(made.Package, made.Sum, made.Mutant)
 	if err != nil {
@@ -113,6 +103,26 @@ func (store *Store) FileOutcome(made Outcome) (bool, error) {
 	if !known {
 		return false, fmt.Errorf("evidence: %q is not an outcome",
 			made.State)
+	}
+	// Lock the stable outcome directory across processes. Renaming an outcome
+	// changes its inode; a lock on that file would not protect its successor.
+	dir := path.Dir(where)
+	if err := store.root.MkdirAll(dir, folderMode); err != nil {
+		return false, err
+	}
+	lock, err := store.root.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return false, err
 	}
 	have, filed, err := store.GetOutcome(made.Package, made.Sum,
 		made.Mutant)
@@ -129,33 +139,8 @@ func (store *Store) FileOutcome(made Outcome) (bool, error) {
 	if err := store.Ignore("results"); err != nil {
 		return false, err
 	}
-	if filed || err != nil {
-		return true, store.write(where, append(raw, '\n'))
-	}
-	return true, store.createGuarded(made, where, append(raw, '\n'))
-}
-
-// createGuarded files an outcome where none is, by a hard link that
-// finds a file there or does not, as Put files a pass.
-//
-// a file another process put there between the look and the link
-// stands, and is replaced only when this outcome outranks it, so a kill
-// cannot land over a survivor.
-func (store *Store) createGuarded(made Outcome, where string,
-	raw []byte) error {
-	if err := store.create(where, raw); err != nil {
-		return err
-	}
-	now, filed, err := store.GetOutcome(made.Package, made.Sum,
-		made.Mutant)
-	if err != nil && !IsWarning(err) {
-		return err
-	}
-	damaged := err != nil
-	if damaged || filed && outcomeRank[now.State] < outcomeRank[made.State] {
-		return store.write(where, raw)
-	}
-	return nil
+	err = store.write(where, append(raw, '\n'))
+	return err == nil, err
 }
 
 // GetOutcome is the outcome filed under a key and mutant. ok is false

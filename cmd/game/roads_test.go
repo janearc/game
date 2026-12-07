@@ -259,7 +259,7 @@ func TestSyncBuildDoesNotChooseARoad(t *testing.T) {
 	cfg := manyConfig(t, roads, onlyFirst(dists))
 	t.Setenv("GAME_ROAD", "")
 	driven, _ := consoleFor(false, "")
-	err := syncBuild(one, cfg, driven)
+	_, err := syncBuild(one, cfg, driven)
 	if err == nil || err.Error() != noChoice("road", "GAME_ROAD", roads) {
 		t.Errorf("sync build refused as %v", err)
 	}
@@ -308,7 +308,7 @@ func TestReleasePushGoesToTheChosenDistOnly(t *testing.T) {
 	cfg := manyConfig(t, onlyFirst(roads), dists)
 	driven, _ := consoleFor(false, "")
 	t.Setenv("GAME_DIST", "2")
-	err := releasePrepare(one, cfg, "v1", false, driven, testCommit,
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, driven, testCommit,
 		testBuilt)
 	if err != nil {
 		t.Fatal(err)

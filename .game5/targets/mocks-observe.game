@@ -1,0 +1,1 @@
+mocks-observe . :: go run go.uber.org/mock/mockgen@v0.6.0 -source cmd/game/observe.go -destination cmd/game/observe_mock_test.go -package main

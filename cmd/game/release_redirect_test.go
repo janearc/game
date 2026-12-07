@@ -24,11 +24,11 @@ func TestReleaseRefusesRedirectBeforeGitOrHooks(t *testing.T) {
 		run  func() error
 	}{
 		{"prepare", func() error {
-			return releasePrepare(one, cfg, "v1", false, io.Discard,
+			return releasePrepare(one, cfg, "v1", releaseCheckAsk{}, io.Discard,
 				testCommit, testBuilt)
 		}},
 		{"stack", func() error {
-			return releaseStack(one, cfg, "v1", "dist", false, io.Discard,
+			return releaseStack(one, cfg, "v1", "dist", releaseCheckAsk{}, io.Discard,
 				testCommit, testBuilt)
 		}},
 		{"push", func() error {

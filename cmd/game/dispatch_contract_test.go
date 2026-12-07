@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/janearc/game/internal/config"
@@ -25,15 +26,14 @@ func TestWordlessDispatchRunsItsHandler(t *testing.T) {
 	t.Parallel()
 	work := repoAt(t.TempDir())
 	seen := &dispatched{err: errors.New("handler refused")}
-	ignore := withoutWords(seen.run)
-	if err := viaPzm(t, "trees", ignore, work, blankConfig(), []string{"ignored"}); !errors.Is(err, seen.err) {
-		t.Fatalf("handler error lost: %v", err)
-	}
 	bare := bareVerb("sample", "sample handler", seen.run)
+	if err := viaPzm(t, "trees", bare, work, blankConfig(), []string{"extra"}); err == nil || seen.calls != 0 {
+		t.Fatalf("extra operand dispatched: err=%v calls=%d", err, seen.calls)
+	}
 	if err := viaPzm(t, "trees", bare, work, blankConfig(), nil); !errors.Is(err, seen.err) {
 		t.Fatalf("bare handler error lost: %v", err)
 	}
-	if seen.calls != count.Next(count.One) {
+	if seen.calls != count.One {
 		t.Fatalf("handlers called %d times", seen.calls)
 	}
 }
@@ -56,7 +56,7 @@ func TestSettleExportsOnlyDeclaredValues(t *testing.T) {
 func TestReadOnlyDispatchHandlersAreWired(t *testing.T) {
 	work := freshTree(t, "sample", map[string]string{"notes": "plain\n"})
 	cfg := blankConfig()
-	if err := viaPzm(t, "trees", withoutWords(trees), work, cfg, nil); err != nil {
+	if err := viaPzm(t, "trees", bareVerb("trees", "shows the road and dist", trees), work, cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	// a tree with no go.mod has nothing for check to run, so the real
@@ -117,5 +117,12 @@ func TestSweepDispatchRejectsMissingRevision(t *testing.T) {
 	work := freshTree(t, "sample", map[string]string{"notes": "source\n"})
 	if err := viaPzm(t, "sweep", sweepVerb, work, blankConfig(), []string{"missing-ref"}); err == nil {
 		t.Fatal("sweep dispatch accepted an absent revision")
+	}
+}
+
+func TestBuildRefusesExtraTargetBeforeRunningAnything(t *testing.T) {
+	err := viaPzm(t, "build", buildVerb, repoAt(t.TempDir()), blankConfig(), []string{"one", "two"})
+	if err == nil || !strings.Contains(err.Error(), "unexpected \"two\"") {
+		t.Fatalf("extra target: %v", err)
 	}
 }
