@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/fingerprint"
 	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/sweep"
 )
@@ -352,7 +353,7 @@ func preparable(here repo.Repo, asked Options) error {
 	if asked.never.Empty() {
 		return errNoNeverWords
 	}
-	clean, err := here.Clean()
+	clean, err := fingerprint.Clean(here)
 	if err != nil {
 		return err
 	}

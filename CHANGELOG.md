@@ -1,5 +1,9 @@
 # changelog
 
+## v0.5.6 6 dec
+
+- fix: fingerprint blocks release
+
 ## v0.5.5 6 dec
 
 - Use Puzzlemouth v0.1.5 for legacy flag spellings, the bare `who` alias,

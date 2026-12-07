@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/janearc/game/internal/fingerprint"
 	"github.com/janearc/game/internal/release"
 	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/sweep"
@@ -280,6 +281,25 @@ func TestPrepareRefusesADirtyTreeOrNoTag(t *testing.T) {
 	if _, err := work.Git("rev-parse", "--verify", "-q",
 		refOf("v1")); err == nil {
 		t.Error("a refused release was kept")
+	}
+}
+
+// the fingerprint game release files just before it prepares is a record
+// of the release, not a change to it: it must not make the tree dirty,
+// even in a repository that does not ignore it.
+func TestPrepareIgnoresTheFiledFingerprint(t *testing.T) {
+	t.Parallel()
+	work, dist := fixture(t)
+	filed := work.Path(fingerprint.Folder, fingerprint.FileName("v1"))
+	if err := os.MkdirAll(filepath.Dir(filed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filed, []byte("fingerprint\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	options := release.For("x", dist, "v1").Swept(sworn, nil, nil)
+	if _, err := release.Prepare(work, options); err != nil {
+		t.Fatalf("a filed fingerprint made the tree dirty: %v", err)
 	}
 }
 

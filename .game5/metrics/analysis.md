@@ -1,4 +1,4 @@
-written by `game signature` and committed. taken at cde5114-dirty.
+written by `game signature` and committed. taken at 32072ee-dirty.
 
 # signature
 
@@ -6,7 +6,7 @@ written by `game signature` and committed. taken at cde5114-dirty.
 
 | directory | go | test | ratio | other | files |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| . | 0 | 0 | - | 1649 | 8 |
+| . | 0 | 0 | - | 1653 | 8 |
 | .game5 | 0 | 0 | - | 19 | 1 |
 | .game5/excludes | 0 | 0 | - | 1 | 1 |
 | .game5/lint | 0 | 0 | - | 18 | 2 |
@@ -18,7 +18,7 @@ written by `game signature` and committed. taken at cde5114-dirty.
 | .game5/testing/mutants/internal/sample | 0 | 0 | - | 21 | 1 |
 | .game5/testing/mutants/internal/signature | 0 | 0 | - | 3 | 2 |
 | art | 0 | 0 | - | 17 | 1 |
-| cmd/game | 16069 | 30638 | 1.9 | 6 | 250 |
+| cmd/game | 16069 | 30681 | 1.9 | 6 | 250 |
 | cmd/game/testdata | 0 | 0 | - | 197 | 2 |
 | cmd/game/testdata/stoptiny | 17 | 52 | 3.1 | 3 | 3 |
 | contrib/vim/ftdetect | 0 | 0 | - | 2 | 1 |
@@ -28,7 +28,7 @@ written by `game signature` and committed. taken at cde5114-dirty.
 | doc/lanes | 0 | 0 | - | 94 | 1 |
 | example | 0 | 0 | - | 33 | 1 |
 | gameconfig | 12 | 60 | 5.0 | 0 | 2 |
-| internal/config | 3190 | 5694 | 1.8 | 0 | 43 |
+| internal/config | 3191 | 5698 | 1.8 | 0 | 43 |
 | internal/config/testdata | 0 | 0 | - | 97 | 3 |
 | internal/config/testdata/real | 0 | 0 | - | 516 | 17 |
 | internal/contain | 393 | 1148 | 2.9 | 0 | 10 |
@@ -52,7 +52,7 @@ written by `game signature` and committed. taken at cde5114-dirty.
 | internal/priority | 683 | 593 | 0.9 | 0 | 8 |
 | internal/procgroup | 61 | 158 | 2.6 | 0 | 2 |
 | internal/reach | 1085 | 2143 | 2.0 | 0 | 20 |
-| internal/release | 2609 | 5136 | 2.0 | 0 | 37 |
+| internal/release | 2611 | 5175 | 2.0 | 0 | 37 |
 | internal/release/testdata | 0 | 0 | - | 10 | 1 |
 | internal/repo | 814 | 1545 | 1.9 | 0 | 17 |
 | internal/repotest | 62 | 155 | 2.5 | 0 | 4 |
@@ -66,15 +66,15 @@ written by `game signature` and committed. taken at cde5114-dirty.
 | internal/sweep/never | 0 | 0 | - | 18 | 1 |
 | internal/sweep/testdata | 0 | 0 | - | 34 | 1 |
 | internal/toolchain | 90 | 141 | 1.6 | 0 | 4 |
-| total | 39768 | 77896 | 2.0 | 7205 | 705 |
+| total | 39771 | 77982 | 2.0 | 7209 | 705 |
 
 ## by language
 
 | language | files | lines |
 | --- | ---: | ---: |
-| go | 175 | 39768 |
-| go test | 440 | 77896 |
-| markdown | 29 | 5277 |
+| go | 175 | 39771 |
+| go test | 440 | 77982 |
+| markdown | 29 | 5281 |
 | yaml | 8 | 708 |
 | game | 22 | 224 |
 | other | 31 | 996 |
@@ -93,6 +93,6 @@ more             0
 
 ## totals
 
-lines     go 39768, go test 77896, everything 124869
+lines     go 39771, go test 77982, everything 124962
 files     705
 packages  31

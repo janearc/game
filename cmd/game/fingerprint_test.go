@@ -172,6 +172,43 @@ func TestReleaseFilesItsFingerprintAndLeavesTheTreeClean(t *testing.T) {
 	}
 }
 
+// game release of a Go module whose repository does not ignore the
+// fingerprint files it, and still prepares: the filing happens between
+// the release's two looks at whether the tree is clean, and neither may
+// count the record as a change.
+func TestReleasePreparesAfterFilingItsFingerprint(t *testing.T) {
+	t.Parallel()
+	one, _, road, dist := stickyFixture(t)
+	// bin/ is ignored as in every real repository, for go test's coverage
+	// profiles; the fingerprint's own path is deliberately not.
+	commitFiles(t, one.Dir(), map[string]string{
+		".gitignore": "bin/\n",
+		"go.mod":     "module example.test/fp\n\ngo " + goLine() + "\n",
+		"one.go":     "package fp\n\n// One is one.\nfunc One() int { return 1 }\n",
+		"one_test.go": "package fp\n\nimport \"testing\"\n\n" +
+			"func TestOne(t *testing.T) {\n" +
+			"\tif One() != 1 {\n\t\tt.Fatal(\"one\")\n\t}\n}\n",
+	})
+	if ignored, _ := one.Git("check-ignore", "-q", filepath.Join(
+		fingerprint.Folder, fingerprint.FileName("v1"))); ignored != "" {
+		t.Fatal("the fixture ignores the fingerprint, so proves nothing")
+	}
+	var out bytes.Buffer
+	err := releasePrepare(one, cfgFor(t, "ada", road, dist), "v1",
+		releaseCheckAsk{}, &out, testCommit, testBuilt)
+	if err != nil {
+		st, _ := one.Git("status", "--porcelain", "-uall")
+		t.Fatalf("%v\n%s\nSTATUS:\n%s", err, &out, st)
+	}
+	if !strings.Contains(out.String(), "filed at "+fingerprint.Folder) {
+		t.Errorf("no fingerprint was filed:\n%s", &out)
+	}
+	if kept, _ := one.Git("rev-parse", "--verify", "-q",
+		refOf("v1")); kept == "" {
+		t.Error("nothing was prepared")
+	}
+}
+
 // a module-less tree is checked as before and files no fingerprint.
 func TestReleaseOfATreeWithNoModuleFilesNoFingerprint(t *testing.T) {
 	t.Parallel()

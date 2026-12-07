@@ -19,6 +19,7 @@ import (
 
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/fingerprint"
 	"github.com/janearc/game/internal/repo"
 )
 
@@ -218,7 +219,7 @@ func stackable(asked Options, members []Member) error {
 
 // tidy refuses a root with a change not committed, as a release does.
 func tidy(here repo.Repo) error {
-	clean, err := here.Clean()
+	clean, err := fingerprint.Clean(here)
 	if err != nil {
 		return err
 	}

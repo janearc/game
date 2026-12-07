@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/janearc/game/internal/fingerprint"
 	"github.com/janearc/game/internal/release"
 	"github.com/janearc/game/internal/repo"
 )
@@ -29,6 +30,24 @@ func TestAStackRefusesATreeThatIsNotClean(t *testing.T) {
 	if kept, _ := tree.Git("rev-parse", "--verify", "-q",
 		refOf("v1")); kept != "" {
 		t.Errorf("a refused stack kept %s", kept)
+	}
+}
+
+// TestAStackIgnoresTheFiledFingerprint: the fingerprint a release files
+// is a record of it, not a change: it does not make a stack's root dirty,
+// even in a repository that does not ignore it.
+func TestAStackIgnoresTheFiledFingerprint(t *testing.T) {
+	t.Parallel()
+	tree, dist, members := stackOf(t, "x", map[string]string{"x.txt": "x\n"})
+	filed := tree.Path(fingerprint.Folder, fingerprint.FileName("v1"))
+	if err := os.MkdirAll(filepath.Dir(filed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filed, []byte("fingerprint\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := release.Stack(tree, stackOptions(dist), members); err != nil {
+		t.Fatalf("a filed fingerprint made the root dirty: %v", err)
 	}
 }
 
