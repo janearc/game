@@ -39,7 +39,8 @@ func Describe(lane, dir string, args []string) (string, string, error) {
 	for i, word := range args {
 		words[i] = strconv.Quote(word)
 	}
-	summary := fmt.Sprintf("priority request for %s lane\n  directory: %s\n  command: %s",
+	summary := fmt.Sprintf(
+		"priority request for %s lane\n  directory: %s\n  command: %s",
 		lane, strconv.Quote(abs), strings.Join(words, " "))
 	return hex.EncodeToString(sum[:]), summary, nil
 }

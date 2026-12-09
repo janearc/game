@@ -138,7 +138,7 @@ the verbs a go project needs that go itself does not know it needs. with Go
 
     go install github.com/janearc/game/cmd/game@latest
 
-put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if GOBIN is
+put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if `GOBIN` is
 set. to build a stamped game with your never-words list for releases, see
 [the guide](doc/guide.md#get-it-and-build-it).
 
@@ -146,12 +146,16 @@ doc/getting-started.md takes a project to its first release, and
 doc/maintainers.md, "game for maintainers", takes it on from there.
 
 - **`game check`** gofmt (writes formatting), vet and tests. tests run
-  once. with a `cover` line in your config or the
+  once.
+
+  with a `cover` line in your config or the
   project's .game, they run with a cover profile and each
   Go package is held to the floor from it; a package under
   it fails, with its percentage and first uncovered lines.
+
   files with the "Code generated ... DO NOT EDIT." header
   and packages with no statements are skipped.
+
   `--cover` also says the coverage file by file, least
   first; `--html` also writes the html report and prints
   its path, and implies `--cover`
@@ -159,43 +163,59 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
 - **`game mutants`** the mutation run: the source changed one thing at a time,
   the tests run against each; what survives is listed, and
   .mutants names the changes that make no difference.
+
   it needs no flag: each package's suite is timed and its
   mutants get twice that, the workers are the machine's
   processors less two, and each outcome is filed in
-  .game5/testing/results as it finishes, so a run that is
-  stopped or killed keeps what it found; run it again and
-  it says `reused N, running M` and runs only the rest.
+  .game5/testing/results as it finishes.
+
+  so a run that is stopped or killed keeps what it found;
+  run it again and it says `reused N, running M` and runs
+  only the rest.
+
   each survivor is printed on its own line the moment it
   is decided, in the form of the report (`survived
   file:line name`); a mutant that times out counts as
-  killed and is labelled `timed out`. the tally at the
-  end names them again. `--package planet,scene/generate`
-  limits it to packages by directory, `--only REGEXP`
-  narrows the mutants, `--again` runs the survivors,
-  `--report FILE` writes an extra copy, `--workers` and
-  `--timeout` override.
-  SIGINT or SIGTERM stops the run, which still writes
+  killed and is labelled `timed out`.
+
+  the tally at the end names them again.
+
+  `--package planet,scene/generate` limits it to packages
+  by directory, `--only REGEXP` narrows the mutants,
+  `--again` runs the survivors, `--report FILE` writes an
+  extra copy, `--workers` and `--timeout` override.
+
+  `SIGINT` or `SIGTERM` stops the run, which still writes
   --report if given (a first line says it is partial and
   how many mutants were not reached), tells its tally, and
-  exits nonzero. a package whose tests fail unchanged
-  fails the run, naming the tests.
+  exits nonzero.
+
+  a package whose tests fail unchanged fails the run,
+  naming the tests.
+
   the copies of the tree are made in `$TMPDIR` when that is
   a folder outside /var/folders, and otherwise in
   game/mutants in your user cache folder
-  (~/Library/Caches on macOS), because Xcode does not
-  measure coverage on sources under /var/folders. they are
+  (~/Library/Caches on macOS).
+
+  Xcode does not measure coverage on sources under
+  /var/folders, which is why. the copies are
   removed when the run ends, stopped or not.
+
   the tests of each change run in an environment game
   writes, not yours: PATH, and a home, temp folder and
   build cache of the run's own. see operation.md for what
   that stops, what it does not, and a docker line.
+
   a run, or a bench, waits for the machine's mutants lane
   first, and says who has it and about how long it will be
 
 - **`game lanes`** who has the machine's lanes, how far along each run
   is, and who waits: mutants, tests, render, training
   and gpu, those your `lane NAME [MOST]` lines add, and
-  any other found in the cache. `game check`,
+  any other found in the cache.
+
+  `game check`,
   `game test`, a release, and lint and sweep
   in a Go module use the tests lane;
   operation.md says how the lanes work
@@ -205,7 +225,7 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
 - **`game lane`** `game lane gpu -- COMMAND` runs a command in a lane;
   --priority asks for one approved queue jump, doc/priority.md
 
-- **`game gpu-handoff`** -- GUARDIAN   hand a GPU seat to a trusted guardian;
+- **`game gpu-handoff`** -- `GUARDIAN`   hand a GPU seat to a trusted guardian;
   success means ready, not that a render finished. See
   [GPU lane handoff](doc/lanes/gpu-handoff.md).
 
@@ -220,6 +240,7 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
   it is what a release asks for. `lint harden` in .game
   holds the tree to the harden rule below, and a release
   refuses what fails it, as it refuses the lint.
+
   `--since REV` lints only what changed since REV
 
 - **`game harden`** Go source and modules held to the hardened default
@@ -236,12 +257,14 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
 
 
 - **`game release`** one flat commit: the whole tree, none of the road,
-  swept and proven, and never with a TODO or REMAINING
+  swept and proven, and never with a TODO or `REMAINING`
   file, however named or deep; `release diff` names each.
+
   `release push TAG` is the only thing that reaches the
   clean remote. `--sign` signs the
   tag with your own git key; `--pr` pushes the branch
   `release/TAG` and opens a GitHub pull request.
+
   `release push TAG --dry-run` plans the push: checks
   made, writes only said. other verbs' `--dry-run` say
   only what they would run
@@ -260,10 +283,12 @@ doc/maintainers.md, "game for maintainers", takes it on from there.
 - **`game history`** the last release and three commits; `game who` also works
 
 - **`game run`** a described run, in your terminal, tmux dropped.
+
   `game run NAME -- ARGS...`: game's words end at the
   `--`; ARGS reach the run's last step, after the
   arguments its `.game` line gives it, spaces and
   flags as typed. earlier steps run as configured.
+
   `game run --measure DIR NAME` records each step's
   timing; see [measuring a run](doc/run-measurement.md).
 

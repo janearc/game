@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -110,5 +111,39 @@ func TestLaneDiscoveryMatchesGoSelection(t *testing.T) {
 		if got := reachesGPU(dir, []string{"./gpu"}, tc.args, &errs); got != tc.gpu {
 			t.Errorf("%q: GPU=%t, want %t (%s)", tc.args, got, tc.gpu, &errs)
 		}
+	}
+}
+
+// bareLanes is the lanes a bare game test takes in gpuModule's tree with
+// a package at its root of the body given, and what reachesGPU said on
+// its errs, asked the same.
+func bareLanes(t *testing.T, body string) ([]string, string) {
+	t.Helper()
+	dir := gpuModule(t)
+	write(t, filepath.Join(dir, "root.go"), body)
+	cfg := gamed(t, "gpu ./gpu/...")
+	var errs bytes.Buffer
+	reachesGPU(dir, cfg.GPU(), nil, &errs)
+	return testLanes(dir, cfg, nil), errs.String()
+}
+
+// a bare game test runs the package in the folder it starts in, as go
+// test does, so one whose package imports a gpu package takes the gpu
+// lane, and says nothing of not knowing.
+func TestABareTestOfAPackageThatReachesTheGPUTakesItsLane(t *testing.T) {
+	t.Parallel()
+	kinds, said := bareLanes(t, "package g\n\nimport _ \"example.com/g/gpu\"\n")
+	if !slices.Equal(kinds, []string{testsLane, gpuLane}) || said != "" {
+		t.Errorf("a bare test of a gpu package took %v (%q)", kinds, said)
+	}
+}
+
+// the anti-test: a bare game test of a package that reaches no gpu
+// package takes the tests lane alone.
+func TestAntiABareTestOfAPlainPackageTakesNoGPULane(t *testing.T) {
+	t.Parallel()
+	kinds, said := bareLanes(t, "package g\n")
+	if !slices.Equal(kinds, []string{testsLane}) || said != "" {
+		t.Errorf("a bare test of a plain package took %v (%q)", kinds, said)
 	}
 }

@@ -30,7 +30,8 @@ func (system) Run(dir, stdin string, env, args []string) (string, error) {
 	if err := cmd.Run(); err != nil {
 		said := strings.TrimSpace(stderr.String())
 		if said == "" {
-			return out.String(), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+			joined := strings.Join(args, " ")
+			return out.String(), fmt.Errorf("git %s: %w", joined, err)
 		}
 		return out.String(), fmt.Errorf("git %s: %s: %w",
 			strings.Join(args, " "), said, err)

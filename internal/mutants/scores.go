@@ -126,7 +126,8 @@ const hundred = 100
 func (made *sampling) scores() []Score {
 	var out []Score
 	for _, in := range made.packages {
-		out = append(out, NewScore(in.dir, in.draw.Estimate(), made.reasonOf(in), true))
+		out = append(out, NewScore(in.dir, in.draw.Estimate(),
+			made.reasonOf(in), true))
 	}
 	return out
 }

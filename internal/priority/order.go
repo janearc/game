@@ -57,7 +57,8 @@ func Select(waiting []Waiting, lastPriority bool) (Waiting, error) {
 		}
 	}
 	if approved != nil && old {
-		return Waiting{}, errors.New("priority needs all waiting games to support it")
+		return Waiting{}, errors.New(
+			"priority needs all waiting games to support it")
 	}
 	if ordinary != nil && (approved == nil || lastPriority) {
 		return *ordinary, nil
@@ -71,7 +72,8 @@ func Select(waiting []Waiting, lastPriority bool) (Waiting, error) {
 // WithAdmissionLock serializes queue snapshots and lane claims across
 // cooperating processes. Callers must not hold it while running a job or
 // measuring machine load. An old Game does not take this lock.
-func WithAdmissionLock(ctx context.Context, dir string, decide func() error) error {
+func WithAdmissionLock(ctx context.Context, dir string,
+	decide func() error) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

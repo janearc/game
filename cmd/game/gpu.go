@@ -26,7 +26,9 @@ func testLanes(dir string, cfg config.Config, packages []string) []string {
 }
 
 // reachesGPU is whether the packages, with what they and their tests
-// import, take in any package the gpu patterns name. go list says both.
+// import, take in any package the gpu patterns name. go list says both,
+// asked in each module of the tree, and the answers are one.
+//
 // A run game cannot tell of takes the gpu lane, and says so on errs: a
 // wrong guess costs a wait, where two runs on the GPU at once cost both.
 func reachesGPU(dir string, gpu, packages []string, errs io.Writer) bool {
@@ -39,31 +41,18 @@ func reachesGPU(dir string, gpu, packages []string, errs io.Writer) bool {
 	// matched to a configured GPU package by import path.
 	for _, word := range packages {
 		if strings.HasPrefix(word, "-") || strings.HasSuffix(word, ".go") {
-			fmt.Fprintln(errs, "lanes: go test options or source files require the gpu lane")
+			fmt.Fprintln(errs, "lanes: go test options or source "+
+				"files require the gpu lane")
 			return true
 		}
 	}
-	driving, err := listed(dir, gpu)
-	var reached []string
-	if err == nil {
-		asked := append([]string{"-deps", "-test"}, packages...)
-		reached, err = listed(dir, asked)
-	}
+	reached, err := reachedGPU(dir, gpu, packages)
 	if err != nil {
 		fmt.Fprintf(errs, "lanes: cannot tell whether these tests "+
 			"reach the GPU, so they take the gpu lane: %v\n", err)
 		return true
 	}
-	drivers := make(map[string]bool, len(driving))
-	for _, pkg := range driving {
-		drivers[pkg] = true
-	}
-	for _, pkg := range reached {
-		if drivers[pkg] {
-			return true
-		}
-	}
-	return false
+	return reached
 }
 
 // listed is the import path of every package go list gives for the

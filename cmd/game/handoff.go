@@ -51,14 +51,16 @@ func gpuHandoffVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 	if held.seat == nil {
 		return fmt.Errorf("gpu-handoff needs its own GPU lane")
 	}
-	err = handoffGuardianWithExtra(held.seat, here, command, 30*time.Second, extra)
+	err = handoffGuardianWithExtra(held.seat, here, command,
+		30*time.Second, extra)
 	unmark(gpuLane)
 	return err
 }
 
 // handoffGuardian never unlinks a ticket after the recipient has started.
 // A missing acknowledgement cannot establish whether that recipient lives.
-func handoffGuardian(seat *lanes.Seat, dir string, command []string, timeout time.Duration) (err error) {
+func handoffGuardian(seat *lanes.Seat, dir string, command []string,
+	timeout time.Duration) (err error) {
 	return handoffGuardianWithExtra(seat, dir, command, timeout, nil)
 }
 
@@ -74,7 +76,8 @@ func duplicateForwardFD(text string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inspect forward-fd: %w", err)
 	}
-	if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags|unix.FD_CLOEXEC); err != nil {
+	_, err = unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags|unix.FD_CLOEXEC)
+	if err != nil {
 		return nil, fmt.Errorf("protect forward-fd: %w", err)
 	}
 	copyFD, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
@@ -100,12 +103,14 @@ func duplicateForwardFD(text string) (*os.File, error) {
 //
 // Before the start a failure leaves the seat; after it, the seat gives up
 // Game's copies of the files.
-func handoffGuardianWithExtra(seat *lanes.Seat, dir string, command []string, timeout time.Duration, extra *os.File) (err error) {
+func handoffGuardianWithExtra(seat *lanes.Seat, dir string, command []string,
+	timeout time.Duration, extra *os.File) (err error) {
 	started := false
 	defer func() {
 		if started {
 			if closeErr := seat.Relinquish(); closeErr != nil {
-				err = errors.Join(err, fmt.Errorf("guardian handoff uncertain: relinquishing Game copies: %w", closeErr))
+				err = errors.Join(err, fmt.Errorf("guardian handoff "+
+					"uncertain: relinquishing Game copies: %w", closeErr))
 			}
 		} else {
 			err = errors.Join(err, seat.Leave(false))

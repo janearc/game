@@ -49,7 +49,7 @@ we built game to make coding with agents less stressful.
 
     go install github.com/janearc/game/cmd/game@latest
 
-put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if GOBIN is
+put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if `GOBIN` is
 set. this installs a game without a configured never-words list: its sweep
 cannot report a clean tree, and it cannot prepare releases. to make a stamped
 game with your list, build from a clone:
@@ -239,8 +239,8 @@ results are still used.
 
 ## holding the machine's processors: gomaxprocs
 
-a `gomaxprocs N` line in your config sets the Go runtime’s processor limit for Game
-and its Go children. Other programs may use more processors.
+a `gomaxprocs N` line in your config sets the Go runtime’s processor limit
+for Game and its Go children. Other programs may use more processors.
 
     gomaxprocs 2
 
@@ -376,9 +376,13 @@ pull and merge require a clean working tree and an attached branch. pull
 refuses a divergent road; merge makes a merge commit when needed. if a
 merge conflicts, it leaves the conflicts in the tree to resolve or abort.
 
-the road takes every commit, agents' included. the dist, the remote
-people see, only ever gets one flat commit per release. the rest of
-this page is about getting from one to the other.
+a local road, a path, takes every commit, agents' included. a remote
+road, a url, takes only main and the rc branches, as rc-v0.1.13:
+`game push`, `game stick` and `game unstick` refuse any other branch
+there before they commit or push.
+
+the dist, the remote people see, only ever gets one flat commit per
+release. the rest of this page is about getting from one to the other.
 
 `game run --measure DIR NAME -- ARGS...` can also keep timing evidence
 for a long run. [measuring a run](run-measurement.md) says what it records

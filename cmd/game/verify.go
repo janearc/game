@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -63,7 +62,7 @@ func verify(here repo.Repo, cfg config.Config, out io.Writer) error {
 func verifyWith(here repo.Repo, cfg config.Config, by runner,
 	out io.Writer) error {
 	say := told{json.NewEncoder(out)}
-	if hasGoMod(here) {
+	if hasModules(here) {
 		if err := checkCovered(here, cfg, by, out, say); err != nil {
 			return err
 		}
@@ -71,19 +70,8 @@ func verifyWith(here repo.Repo, cfg config.Config, by runner,
 	if err := verifyTargets(here, cfg, out, say); err != nil {
 		return err
 	}
-	if st, err := os.Stat(here.Path("cmd")); err == nil &&
-		st.IsDir() {
-		if err := say.step("build", "start", "", "", noCount); err != nil {
-			return err
-		}
-		err := buildBinaries(here, cfg, madeBy(here), by.command(), out,
-			stdoutColour())
-		if err != nil {
-			return say.failed("build", err)
-		}
-		if err := say.step("build", "ok", "", "", noCount); err != nil {
-			return err
-		}
+	if err := verifyBuild(here, cfg, by, out, say); err != nil {
+		return err
 	}
 	rules, err := lint.Describe(cfg.Lint())
 	if err != nil {
@@ -110,6 +98,29 @@ func verifyWith(here repo.Repo, cfg config.Config, by runner,
 		return say.failed("harden", firstToFix(hard))
 	}
 	return say.step("harden", "ok", "", "", noCount)
+}
+
+// verifyBuild is verify's build step, where there are commands. a tree
+// whose commands cannot be listed fails the step, saying why, rather
+// than passing over it.
+func verifyBuild(here repo.Repo, cfg config.Config, by runner,
+	out io.Writer, say told) error {
+	has, err := hasCommands(here.Dir())
+	if err != nil {
+		return say.failed("build", err)
+	}
+	if !has {
+		return nil
+	}
+	if err := say.step("build", "start", "", "", noCount); err != nil {
+		return err
+	}
+	err = buildBinaries(here, cfg, madeBy(here), by.command(), out,
+		stdoutColour())
+	if err != nil {
+		return say.failed("build", err)
+	}
+	return say.step("build", "ok", "", "", noCount)
 }
 
 // checkCovered is verify's check, run fresh with a cover profile, and

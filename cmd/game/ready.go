@@ -169,7 +169,8 @@ func readyAsked(here repo.Repo, base string, all bool, out io.Writer) error {
 		fmt.Fprintln(out, "no branches found")
 		return nil
 	}
-	return readyShow(here, scratch, baseOID, tips, graph, mergeUncertain, all, out)
+	return readyShow(here, scratch, baseOID, tips, graph, mergeUncertain,
+		all, out)
 }
 
 // readyRefs reads all local and freshly fetched origin branch refs.
@@ -193,7 +194,8 @@ func readyRefs(list string) ([]readyTip, error) {
 // readyShow gives each distinct commit one place in the ancestry DAG. An
 // edge says that the parent contains the child; equal tips share a line.
 func readyShow(here repo.Repo, scratch, base string, tips []readyTip,
-	graph map[string][]string, mergeUncertain string, all bool, out io.Writer) error {
+	graph map[string][]string, mergeUncertain string, all bool,
+	out io.Writer) error {
 	names := map[string][]string{}
 	local := map[string]bool{}
 	origin := map[string]bool{}

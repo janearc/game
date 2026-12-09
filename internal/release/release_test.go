@@ -284,9 +284,9 @@ func TestPrepareRefusesADirtyTreeOrNoTag(t *testing.T) {
 	}
 }
 
-// the fingerprint game release files just before it prepares is a record
-// of the release, not a change to it: it must not make the tree dirty,
-// even in a repository that does not ignore it.
+// a fingerprint a release before v0.5.7 left in the working tree is a
+// record of that release, not a change to this one: it must not make
+// the tree dirty, even in a repository that does not ignore it.
 func TestPrepareIgnoresTheFiledFingerprint(t *testing.T) {
 	t.Parallel()
 	work, dist := fixture(t)
@@ -300,6 +300,47 @@ func TestPrepareIgnoresTheFiledFingerprint(t *testing.T) {
 	options := release.For("x", dist, "v1").Swept(sworn, nil, nil)
 	if _, err := release.Prepare(work, options); err != nil {
 		t.Fatalf("a filed fingerprint made the tree dirty: %v", err)
+	}
+}
+
+// carriedPath and carriedBody are a file a release carries that its
+// source commit does not hold.
+const (
+	carriedPath = ".game5/metrics/fingerprint-v1.txt"
+	carriedBody = "fingerprint\n"
+)
+
+// a carried file is in the release commit at its path, with its body,
+// and the working tree is left as it was.
+func TestPrepareCarriesAFileIntoTheReleaseAlone(t *testing.T) {
+	t.Parallel()
+	work, dist := fixture(t)
+	options := release.For("x", dist, "v1").Swept(sworn, nil, nil).
+		Carrying(carriedPath, carriedBody)
+	if _, err := release.Prepare(work, options); err != nil {
+		t.Fatal(err)
+	}
+	shipped, err := work.Git("show", refOf("v1")+":"+carriedPath)
+	if err != nil || strings.TrimSpace(shipped) !=
+		strings.TrimSpace(carriedBody) {
+		t.Errorf("the release holds %q, %v", shipped, err)
+	}
+	status, err := work.Git("status", "--porcelain", "-uall")
+	if err != nil || status != "" {
+		t.Errorf("the working tree: %q, %v", status, err)
+	}
+}
+
+// the anti-test: a release that carries nothing holds no such file.
+func TestAntiPrepareCarriesNothingUnasked(t *testing.T) {
+	t.Parallel()
+	work, dist := fixture(t)
+	options := release.For("x", dist, "v1").Swept(sworn, nil, nil)
+	if _, err := release.Prepare(work, options); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := work.Git("show", refOf("v1")+":"+carriedPath); err == nil {
+		t.Error("a release carried a file it was not given")
 	}
 }
 

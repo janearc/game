@@ -31,7 +31,8 @@ func blocks(profile, module string) ([]block, error) {
 			continue
 		}
 		for _, b := range p.Blocks {
-			got = append(got, block{file, place{b.StartLine, b.StartCol}, b.Count > 0})
+			start := place{b.StartLine, b.StartCol}
+			got = append(got, block{file, start, b.Count > 0})
 		}
 	}
 	return got, nil

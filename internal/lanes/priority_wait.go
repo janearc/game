@@ -40,7 +40,8 @@ func standingFor(snapshot Standing, mine string) Standing {
 // and returns the request it decoded. A ticket with no approval is not an
 // error. A wrong protocol, claim or signature is. A passing check is cached
 // by a hash of all its inputs, but the nonce is still checked each time.
-func (queue Queue) checkedPriority(ctx context.Context, run ticket) (bool, priority.Request, error) {
+func (queue Queue) checkedPriority(ctx context.Context,
+	run ticket) (bool, priority.Request, error) {
 	var request priority.Request
 	if run.approval == "" {
 		return false, request, nil
@@ -73,7 +74,9 @@ func (queue Queue) checkedPriority(ctx context.Context, run ticket) (bool, prior
 		return false, request, err
 	}
 	hash := sha256.New()
-	for _, part := range [][]byte{body, signature, policy, []byte(identity), []byte(queue.kind()), []byte(run.name), []byte(digest), []byte(p.Principal)} {
+	for _, part := range [][]byte{body, signature, policy, []byte(identity),
+		[]byte(queue.kind()), []byte(run.name), []byte(digest),
+		[]byte(p.Principal)} {
 		hash.Write(part)
 		hash.Write([]byte{0})
 	}
@@ -85,8 +88,9 @@ func (queue Queue) checkedPriority(ctx context.Context, run ticket) (bool, prior
 		matched, err := priority.ConsumedFor(p.SpentDir, request, run.name)
 		return matched, request, err
 	}
-	if err := priority.VerifyQueued(ctx, request, signature, identity, queue.kind(),
-		request.Ticket, run.name, digest, p.Signers, p.Principal, p.SpentDir); err != nil {
+	if err := priority.VerifyQueued(ctx, request, signature, identity,
+		queue.kind(), request.Ticket, run.name, digest, p.Signers,
+		p.Principal, p.SpentDir); err != nil {
 		return false, request, err
 	}
 	p.mu.Lock()
@@ -162,7 +166,8 @@ func (queue Queue) rememberPriority(was bool) error {
 // priorityChoice rechecks every waiting ticket against the shared policy.
 // Invalid claims never grant priority. A priority requester refuses a visible
 // old waiter; ordinary waiters fall back to FIFO and continue to run.
-func (seat *Seat) priorityChoice(ctx context.Context, standing Standing) (priority.Waiting, priority.Request, error) {
+func (seat *Seat) priorityChoice(ctx context.Context,
+	standing Standing) (priority.Waiting, priority.Request, error) {
 	var waiting []priority.Waiting
 	var mine priority.Request
 	legacy, granted := false, false
@@ -201,11 +206,14 @@ func (seat *Seat) priorityChoice(ctx context.Context, standing Standing) (priori
 		if approved {
 			granted = true
 		}
-		waiting = append(waiting, priority.Waiting{Ticket: run.name, Protocol: run.protocol, Approved: approved})
+		waiting = append(waiting, priority.Waiting{
+			Ticket: run.name, Protocol: run.protocol, Approved: approved})
 	}
 	if legacy && granted {
 		if seat.ticket.approval != "" {
-			return priority.Waiting{}, mine, errors.New("priority requires waiting Games that support the priority protocol")
+			return priority.Waiting{}, mine, errors.New(
+				"priority requires waiting Games " +
+					"that support the priority protocol")
 		}
 		for i := range waiting {
 			waiting[i].Approved = false
@@ -243,7 +251,9 @@ func (seat *Seat) waitPriority(ctx context.Context, tell func(Standing)) error {
 		var selectedPriority bool
 		var request priority.Request
 		err := seat.queue.withAdmission(ctx, func() error {
-			if seat.ticket.approval == "" && seat.ticket.protocol == priorityProtocol && seat.queue.priority.live() != nil {
+			if seat.ticket.approval == "" &&
+				seat.ticket.protocol == priorityProtocol &&
+				seat.queue.priority.live() != nil {
 				seat.ticket.protocol = 0
 				if err := seat.say(); err != nil {
 					return err
@@ -304,12 +314,15 @@ func (seat *Seat) waitPriority(ctx context.Context, tell func(Standing)) error {
 				return err
 			}
 			if selectedPriority {
-				if err := priority.MarkStarted(seat.queue.priority.SpentDir, request, seat.ticket.name); err != nil {
+				spent := seat.queue.priority.SpentDir
+				if err := priority.MarkStarted(spent, request,
+					seat.ticket.name); err != nil {
 					return err
 				}
 			}
-			if err := seat.queue.rememberPriority(selectedPriority); err != nil && selectedPriority {
-				return err
+			remembered := seat.queue.rememberPriority(selectedPriority)
+			if remembered != nil && selectedPriority {
+				return remembered
 			}
 			seat.waited = seat.queue.now().Sub(began)
 			seat.ticket.started = seat.queue.now()

@@ -46,6 +46,7 @@ type trainJob struct {
 	Error        string    `json:"error,omitempty"`
 }
 
+// trainRoot is the directory that holds the training queue's receipts.
 func trainRoot() (string, error) {
 	if override := os.Getenv("GAME_TRAINING_DIR"); override != "" {
 		if !filepath.IsAbs(override) {
@@ -60,6 +61,7 @@ func trainRoot() (string, error) {
 	return filepath.Join(home, ".local", "share", "game", "training"), nil
 }
 
+// trainVerb is game train: submit, status, serve, resolve or retry.
 func trainVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 	args := call.Args()
 	if len(args) == 0 {
@@ -74,7 +76,8 @@ func trainVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 		if len(args) < 2 {
 			return errors.New("train submit wants a command after --")
 		}
-		return submitTraining(root, args[1:], call.Value("model"), call.Value("manifest"), call.Value("artifacts"), call.Out())
+		return submitTraining(root, args[1:], call.Value("model"),
+			call.Value("manifest"), call.Value("artifacts"), call.Out())
 	case "status":
 		if len(args) != 1 {
 			return errors.New("train status takes no arguments")
@@ -90,7 +93,8 @@ func trainVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 		return serveTraining(root, lanesOf(cfg))
 	case "resolve":
 		if len(args) != 2 || !call.On("stopped") {
-			return errors.New("train resolve wants a job ID and --stopped after checking all descendants")
+			return errors.New("train resolve wants a job ID and " +
+				"--stopped after checking all descendants")
 		}
 		return resolveTraining(root, args[1], call.Out())
 	case "retry":
@@ -103,6 +107,8 @@ func trainVerb(_ repo.Repo, cfg config.Config, call pzm.Call) error {
 	}
 }
 
+// trainingLock takes a file lock named in the queue directory, waiting for
+// it only when blocking is set.
 func trainingLock(root, name string, blocking bool) (*os.File, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
@@ -122,7 +128,10 @@ func trainingLock(root, name string, blocking bool) (*os.File, error) {
 	return f, nil
 }
 
-func trainingFile(root, id string) string { return filepath.Join(root, id+".json") }
+// trainingFile is the path of the receipt for the job with this id.
+func trainingFile(root, id string) string {
+	return filepath.Join(root, id+".json")
+}
 
 // putTraining replaces a complete receipt, leaving the old copy on failure.
 func putTraining(root string, job trainJob) error {
@@ -151,6 +160,7 @@ func putTraining(root string, job trainJob) error {
 	return os.Rename(name, trainingFile(root, job.ID))
 }
 
+// trainingJobs reads every receipt in the queue directory, in queue order.
 func trainingJobs(root string) ([]trainJob, error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -189,12 +199,14 @@ func trainingJobs(root string) ([]trainJob, error) {
 	return jobs, nil
 }
 
+// trainingEnvironment is the part of the environment a job keeps.
 func trainingEnvironment() []string {
 	var env []string
 	for _, item := range os.Environ() {
 		key, _, _ := strings.Cut(item, "=")
 		switch {
-		case key == "HOME", key == "USER", key == "LOGNAME", key == "PATH", key == "TMPDIR", key == "VIRTUAL_ENV", key == "PYTHONPATH",
+		case key == "HOME", key == "USER", key == "LOGNAME", key == "PATH",
+			key == "TMPDIR", key == "VIRTUAL_ENV", key == "PYTHONPATH",
 			key == "KEEL_SID", key == "CODEX_THREAD_ID", key == "LANG",
 			strings.HasPrefix(key, "SLAYER_"), strings.HasPrefix(key, "MLX_"):
 			env = append(env, item)
@@ -203,7 +215,9 @@ func trainingEnvironment() []string {
 	return env
 }
 
-func submitTraining(root string, args []string, model, manifest, artifacts string, out io.Writer) error {
+// submitTraining saves a queued receipt for the command and starts a worker.
+func submitTraining(root string, args []string, model, manifest,
+	artifacts string, out io.Writer) error {
 	lock, err := trainingLock(root, "queue.lock", true)
 	if err != nil {
 		return err
@@ -243,8 +257,11 @@ func submitTraining(root string, args []string, model, manifest, artifacts strin
 	if _, err = rand.Read(entropy[:]); err != nil {
 		return err
 	}
-	job := trainJob{Sequence: sequence + 1, ID: hex.EncodeToString(entropy[:]), Dir: dir, Args: slices.Clone(args), Model: model, Manifest: manifest, Artifacts: artifacts,
-		Env: trainingEnvironment(), State: "queued", Submitted: time.Now().UTC()}
+	job := trainJob{Sequence: sequence + 1, ID: hex.EncodeToString(entropy[:]),
+		Dir: dir, Args: slices.Clone(args), Model: model,
+		Manifest: manifest, Artifacts: artifacts,
+		Env: trainingEnvironment(), State: "queued",
+		Submitted: time.Now().UTC()}
 	job.Args[0] = path
 	if err := putTraining(root, job); err != nil {
 		return err
@@ -263,14 +280,17 @@ func startTrainingWorker(root string) error {
 	if err != nil {
 		return err
 	}
-	log, err := os.OpenFile(filepath.Join(root, "worker.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	log, err := os.OpenFile(filepath.Join(root, "worker.log"),
+		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
 	defer log.Close()
 	cmd := exec.Command(exe, "train", "serve")
 	// A detached worker must never inherit a submitting process's lane.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, laneMark+"=") })
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+		return strings.HasPrefix(v, laneMark+"=")
+	})
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -280,6 +300,7 @@ func startTrainingWorker(root string) error {
 	return cmd.Process.Release()
 }
 
+// trainingStatus prints the worker's state and one line for each job.
 func trainingStatus(root string, out io.Writer) error {
 	jobs, err := trainingJobs(root)
 	if err != nil {
@@ -299,8 +320,11 @@ func trainingStatus(root string, out io.Writer) error {
 		return err
 	}
 	for _, job := range jobs {
-		_, err := fmt.Fprintf(out, "%s %s %s log=%s model=%s manifest=%s artifacts=%s\n", job.ID, job.State,
-			strings.Join(job.Args, " "), filepath.Join(root, job.ID+".log"), job.Model, job.Manifest, job.Artifacts)
+		_, err := fmt.Fprintf(out,
+			"%s %s %s log=%s model=%s manifest=%s artifacts=%s\n",
+			job.ID, job.State, strings.Join(job.Args, " "),
+			filepath.Join(root, job.ID+".log"),
+			job.Model, job.Manifest, job.Artifacts)
 		if err != nil {
 			return err
 		}
@@ -330,7 +354,10 @@ func serveTraining(root string, known laneSet) error {
 		nativeTrainingRunner{known: known})
 }
 
-func serveTrainingWith(ctx context.Context, root string, runner trainingRunner) error {
+// serveTrainingWith is the worker loop: it runs queued jobs through the
+// runner, one at a time, and stops on an interrupted job.
+func serveTrainingWith(ctx context.Context, root string,
+	runner trainingRunner) error {
 	worker, err := trainingLock(root, "worker.lock", false)
 	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
 		return nil
@@ -340,7 +367,8 @@ func serveTrainingWith(ctx context.Context, root string, runner trainingRunner) 
 	}
 	defer worker.Close()
 	pidFile := filepath.Join(root, "worker.pid")
-	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0600); err != nil {
+	pid := []byte(strconv.Itoa(os.Getpid()) + "\n")
+	if err := os.WriteFile(pidFile, pid, 0600); err != nil {
 		return err
 	}
 	defer os.Remove(pidFile)
@@ -363,9 +391,11 @@ func serveTrainingWith(ctx context.Context, root string, runner trainingRunner) 
 				if err := putTraining(root, job); err != nil {
 					return err
 				}
-				return fmt.Errorf("job %s interrupted; resolve before continuing", job.ID)
+				return fmt.Errorf("job %s interrupted; "+
+					"resolve before continuing", job.ID)
 			case "interrupted":
-				return fmt.Errorf("job %s interrupted; resolve before continuing", jobs[i].ID)
+				return fmt.Errorf("job %s interrupted; "+
+					"resolve before continuing", jobs[i].ID)
 			case "queued":
 				if next == nil {
 					next = &jobs[i]
@@ -386,13 +416,22 @@ func serveTrainingWith(ctx context.Context, root string, runner trainingRunner) 
 	}
 }
 
-// trainingAdmission separates lane acquisition from queue and child behavior.
-type trainingLease interface{ Release(error) }
-type trainingAdmission interface {
-	Acquire(ctx context.Context, kind string, run lanes.Run) (trainingLease, error)
+// trainingLease is a held lane, given back with the job's outcome.
+type trainingLease interface {
+	// Release gives the lane back, noting how the job ended.
+	Release(error)
 }
+
+// trainingAdmission separates lane acquisition from queue and child behavior.
+type trainingAdmission interface {
+	Acquire(ctx context.Context, kind string,
+		run lanes.Run) (trainingLease, error)
+}
+
+// nativeTrainingLease is a lease on one of game's own lanes.
 type nativeTrainingLease struct{ lane *lane }
 
+// Release gives the lane back, noting how the job ended.
 func (l nativeTrainingLease) Release(err error) { l.lane.after(err) }
 
 // nativeTrainingAdmission takes game's own lanes, of those it knows.
@@ -408,11 +447,16 @@ func (admission nativeTrainingAdmission) Acquire(ctx context.Context,
 	return nativeTrainingLease{held}, nil
 }
 
+// trainingExecution runs a job's child process once its lanes are held.
 type trainingExecution interface {
+	// Execute runs the job and records its receipt.
 	Execute(root string, job trainJob) error
 }
+
+// nativeTrainingExecution runs jobs as real child processes.
 type nativeTrainingExecution struct{}
 
+// Execute runs the job as a child process.
 func (nativeTrainingExecution) Execute(root string, job trainJob) error {
 	return executeTraining(root, job)
 }
@@ -423,7 +467,9 @@ func runTraining(root string, job trainJob, known laneSet) error {
 	return runTrainingWith(root, job, admission, nativeTrainingExecution{})
 }
 
-func runTrainingWith(root string, job trainJob, admission trainingAdmission, execution trainingExecution) error {
+// runTrainingWith waits for the training and GPU lanes, then runs the job.
+func runTrainingWith(root string, job trainJob, admission trainingAdmission,
+	execution trainingExecution) error {
 	job.State = "waiting"
 	if err := putTraining(root, job); err != nil {
 		return err
@@ -456,45 +502,72 @@ func runTrainingWith(root string, job trainJob, admission trainingAdmission, exe
 	return nil
 }
 
-// trainingClock permits deterministic timestamps without changing the host clock.
-type trainingClock interface{ Now() time.Time }
+// trainingClock permits deterministic timestamps without changing the host
+// clock.
+type trainingClock interface {
+	// Now is the current time.
+	Now() time.Time
+}
+
+// nativeTrainingClock reads the host clock.
 type nativeTrainingClock struct{}
 
+// Now is the host's time, in UTC.
 func (nativeTrainingClock) Now() time.Time { return time.Now().UTC() }
 
 // trainingProcess and trainingProcessFactory isolate subprocess behavior.
 type trainingProcess interface {
+	// Start launches the process.
 	Start() error
+	// PID is the process id, once started.
 	PID() int
+	// Wait blocks until the process ends.
 	Wait() error
 }
 
+// trainingProcessFactory makes the process for a job.
 type trainingProcessFactory interface {
+	// Make builds a process that writes to out.
 	Make(job trainJob, out io.Writer) trainingProcess
 }
 
+// nativeTrainingProcess is a real child process.
 type nativeTrainingProcess struct{ command *exec.Cmd }
 
+// Start launches the child.
 func (p nativeTrainingProcess) Start() error { return p.command.Start() }
-func (p nativeTrainingProcess) PID() int     { return p.command.Process.Pid }
-func (p nativeTrainingProcess) Wait() error  { return p.command.Wait() }
 
+// PID is the child's process id.
+func (p nativeTrainingProcess) PID() int { return p.command.Process.Pid }
+
+// Wait blocks until the child ends.
+func (p nativeTrainingProcess) Wait() error { return p.command.Wait() }
+
+// nativeTrainingProcessFactory makes real child processes.
 type nativeTrainingProcessFactory struct{}
 
-func (nativeTrainingProcessFactory) Make(job trainJob, out io.Writer) trainingProcess {
+// Make builds the child for the job, writing to out.
+func (nativeTrainingProcessFactory) Make(job trainJob,
+	out io.Writer) trainingProcess {
 	cmd := exec.Command(job.Args[0], job.Args[1:]...)
-	cmd.Dir, cmd.Env = job.Dir, append(slices.Clone(job.Env), "GAME_LANES="+os.Getenv("GAME_LANES"))
+	cmd.Dir = job.Dir
+	cmd.Env = append(slices.Clone(job.Env),
+		"GAME_LANES="+os.Getenv("GAME_LANES"))
 	cmd.Stdout, cmd.Stderr = out, out
 	return nativeTrainingProcess{command: cmd}
 }
 
 // executeTraining runs inside the worker's admitted training and GPU lanes.
 func executeTraining(root string, job trainJob) error {
-	return executeTrainingWith(root, job, nativeTrainingProcessFactory{}, nativeTrainingClock{})
+	return executeTrainingWith(root, job, nativeTrainingProcessFactory{},
+		nativeTrainingClock{})
 }
 
-func executeTrainingWith(root string, job trainJob, factory trainingProcessFactory, clock trainingClock) error {
-	log, err := os.OpenFile(filepath.Join(root, job.ID+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+// executeTrainingWith runs the job's process and records each state change.
+func executeTrainingWith(root string, job trainJob,
+	factory trainingProcessFactory, clock trainingClock) error {
+	log, err := os.OpenFile(filepath.Join(root, job.ID+".log"),
+		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -506,7 +579,8 @@ func executeTrainingWith(root string, job trainJob, factory trainingProcessFacto
 	process := factory.Make(job, log)
 	if err := process.Start(); err != nil {
 		code := -1
-		job.State, job.Error, job.Finished, job.Exit = "failed", err.Error(), clock.Now(), &code
+		job.State, job.Error = "failed", err.Error()
+		job.Finished, job.Exit = clock.Now(), &code
 		return putTraining(root, job)
 	}
 	job.State, job.PID, job.Started = "running", process.PID(), clock.Now()
@@ -531,6 +605,8 @@ func executeTrainingWith(root string, job trainJob, factory trainingProcessFacto
 	return putTraining(root, job)
 }
 
+// retryTraining queues a failed or interrupted job again, after checking
+// that nothing of the old run is still alive.
 func retryTraining(root string, args []string, out io.Writer) error {
 	lock, err := trainingLock(root, "queue.lock", true)
 	if err != nil {
@@ -558,11 +634,14 @@ func retryTraining(root string, args []string, out io.Writer) error {
 			}
 		}
 		if job.UnknownChild {
-			return fmt.Errorf("job %s may have an unidentified live child; inspect it before resolving", job.ID)
+			return fmt.Errorf("job %s may have an unidentified live "+
+				"child; inspect it before resolving", job.ID)
 		}
 		if job.PID > 0 {
-			if err := syscall.Kill(job.PID, 0); err == nil || !errors.Is(err, syscall.ESRCH) {
-				return fmt.Errorf("job process %d may still be alive", job.PID)
+			err := syscall.Kill(job.PID, 0)
+			if err == nil || !errors.Is(err, syscall.ESRCH) {
+				return fmt.Errorf("job process %d may still be alive",
+					job.PID)
 			}
 		}
 		job.State, job.PID, job.Exit, job.Error = "queued", 0, nil, ""
@@ -610,12 +689,15 @@ func resolveTraining(root, id string, out io.Writer) error {
 			return fmt.Errorf("job %s is %s, not interrupted", id, job.State)
 		}
 		if job.PID > 0 {
-			if err := syscall.Kill(job.PID, 0); err == nil || !errors.Is(err, syscall.ESRCH) {
-				return fmt.Errorf("job process %d may still be alive", job.PID)
+			err := syscall.Kill(job.PID, 0)
+			if err == nil || !errors.Is(err, syscall.ESRCH) {
+				return fmt.Errorf("job process %d may still be alive",
+					job.PID)
 			}
 		}
 		job.State, job.UnknownChild = "failed", false
-		job.Error, job.Finished = "operator confirmed process and descendants stopped", time.Now().UTC()
+		job.Error = "operator confirmed process and descendants stopped"
+		job.Finished = time.Now().UTC()
 		if err := putTraining(root, job); err != nil {
 			return err
 		}
@@ -628,7 +710,8 @@ func resolveTraining(root, id string, out io.Writer) error {
 		if err := startTrainingWorker(root); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "training %s resolved; use retry to run it again\n", id)
+		_, err = fmt.Fprintf(out,
+			"training %s resolved; use retry to run it again\n", id)
 		return err
 	}
 	return fmt.Errorf("no training job %q", id)
@@ -654,8 +737,9 @@ func trainingStatusJSON(root string, out io.Writer) error {
 	}
 	rows := make([]shown, 0, len(jobs))
 	for _, job := range jobs {
-		rows = append(rows, shown{job.ID, job.State, job.Exit, job.Args, job.Submitted,
-			job.Started, filepath.Join(root, job.ID+".log"), job.Model, job.Manifest, job.Artifacts})
+		rows = append(rows, shown{job.ID, job.State, job.Exit, job.Args,
+			job.Submitted, job.Started, filepath.Join(root, job.ID+".log"),
+			job.Model, job.Manifest, job.Artifacts})
 	}
 	return json.NewEncoder(out).Encode(rows)
 }

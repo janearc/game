@@ -45,7 +45,8 @@ func pullVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 	}
 	ask := pullAsk{merge: merge, sign: call.On("sign"),
 		expect: call.Value("expect"), expectHead: call.Value("expect-head")}
-	if !ask.merge && (ask.sign || call.Given("expect") || call.Given("expect-head")) {
+	if !ask.merge && (ask.sign || call.Given("expect") ||
+		call.Given("expect-head")) {
 		return errors.New("pull --sign, --expect and --expect-head need pull merge")
 	}
 	if call.Given("expect") && !fullCommit(ask.expect) {
@@ -182,9 +183,11 @@ func sayMergeStopped(here repo.Repo, out io.Writer, sign bool) {
 	if merging == "" {
 		return
 	}
-	fmt.Fprintln(out, "merge stopped; resolve and stage conflicts, or use game merge --abort")
+	fmt.Fprintln(out, "merge stopped; resolve and stage conflicts, "+
+		"or use game merge --abort")
 	if sign {
-		fmt.Fprintln(out, "finish with a signed commit using game merge --continue --sign")
+		fmt.Fprintln(out, "finish with a signed commit using "+
+			"game merge --continue --sign")
 	} else {
 		fmt.Fprintln(out, "then use game merge --continue")
 	}
@@ -238,7 +241,8 @@ func mergeVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
 }
 
 // mergeBranchAsked signs a new merge commit only when explicitly requested.
-func mergeBranchAsked(here repo.Repo, branch string, sign bool, out io.Writer) error {
+func mergeBranchAsked(here repo.Repo, branch string, sign bool,
+	out io.Writer) error {
 	if branch == "" || branch == "HEAD" || strings.HasPrefix(branch, "-") ||
 		plumbing.ReferenceName("refs/heads/"+branch).Validate() != nil {
 		return fmt.Errorf("%q is not a local branch name", branch)

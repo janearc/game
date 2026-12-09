@@ -220,7 +220,8 @@ func unsafeRelativePath(value string) bool {
 // tagConfigKey reports settings needed to create the private tag.
 func tagConfigKey(key string) bool {
 	switch key {
-	case "committer.name", "committer.email", "user.name", "user.email", "user.signingkey", "user.useconfigonly",
+	case "committer.name", "committer.email", "user.name", "user.email",
+		"user.signingkey", "user.useconfigonly",
 		"gpg.format", "gpg.program", "gpg.openpgp.program", "gpg.x509.program",
 		"gpg.ssh.program", "gpg.ssh.defaultkeycommand", "tag.gpgsign",
 		"tag.forcesignannotated", "tag.sort", "tag.cleanup", "core.commentchar",

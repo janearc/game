@@ -34,8 +34,12 @@ type readyPaths struct {
 // Its Git runs in the scratch directory, and its caches start empty.
 func newReadyInspector(here repo.Repo, scratch string) *readyInspector {
 	return &readyInspector{here: here,
-		git:   func(args ...string) (string, error) { return readyGit(scratch, args...) },
-		batch: func(input string, args ...string) (string, error) { return readyBatchGit(scratch, input, args...) },
+		git: func(args ...string) (string, error) {
+			return readyGit(scratch, args...)
+		},
+		batch: func(input string, args ...string) (string, error) {
+			return readyBatchGit(scratch, input, args...)
+		},
 		trees: make(map[string]string), diffs: make(map[readyDiff]readyPaths)}
 }
 
@@ -103,7 +107,8 @@ func (check *readyInspector) prepare(base string, tips []string) {
 // readyObjectID reports whether value is a lower-case hex object ID of size
 // characters, which is 40 for SHA-1 or 64 for SHA-256.
 func readyObjectID(value string, size int) bool {
-	if (size != 40 && size != 64) || len(value) != size || value != strings.ToLower(value) {
+	if (size != 40 && size != 64) || len(value) != size ||
+		value != strings.ToLower(value) {
 		return false
 	}
 	_, err := hex.DecodeString(value)
@@ -112,7 +117,8 @@ func readyObjectID(value string, size int) bool {
 
 // readyBatchResults rejects incomplete, ambiguous or unexpected output as a
 // whole; the ordinary path then checks each merge independently.
-func readyBatchResults(out string, tips []string, size int) (map[string]string, bool) {
+func readyBatchResults(out string, tips []string,
+	size int) (map[string]string, bool) {
 	fields := strings.Split(out, "\x00")
 	result := make(map[string]string, len(tips))
 	at := 0
@@ -156,7 +162,8 @@ func (check *readyInspector) treeAttributes(rev string) string {
 		result = "unknown: cannot inspect tree attributes"
 	} else {
 		for _, path := range strings.Split(listing, "\x00") {
-			if path == ".gitattributes" || strings.HasSuffix(path, "/.gitattributes") {
+			if path == ".gitattributes" ||
+				strings.HasSuffix(path, "/.gitattributes") {
 				result = "unknown: committed attributes may change the merge"
 				break
 			}
@@ -168,7 +175,8 @@ func (check *readyInspector) treeAttributes(rev string) string {
 
 // changedPaths caches the shared base diff, never working-tree state. Tip
 // diffs are not retained: each tip is checked once and may be very large.
-func (check *readyInspector) changedPaths(from, to string, shared bool) (string, bool) {
+func (check *readyInspector) changedPaths(from, to string,
+	shared bool) (string, bool) {
 	pair := readyDiff{from: from, to: to}
 	if shared {
 		if result, found := check.diffs[pair]; found {
@@ -187,7 +195,8 @@ func (check *readyInspector) changedPaths(from, to string, shared bool) (string,
 // the directory of each path in paths (a NUL-separated list) and in each
 // parent up to the top. A directory found clear is recorded in checked. It
 // returns a reason when it finds one or cannot look, and "" otherwise.
-func (check *readyInspector) workingAttributes(paths string, checked map[string]bool) string {
+func (check *readyInspector) workingAttributes(paths string,
+	checked map[string]bool) string {
 	for _, path := range strings.Split(paths, "\x00") {
 		if path == "" {
 			continue

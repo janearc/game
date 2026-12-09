@@ -2,60 +2,19 @@ package mutants
 
 import (
 	"errors"
-	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/janearc/game/internal/contain"
+	findmodules "github.com/janearc/game/internal/modules"
 )
 
-// skipped is whether the search for modules passes over a directory, as go
-// does, and over vendored trees and bin at the root.
-func skipped(root, path, name string) bool {
-	switch name {
-	case ".git", "testdata", "vendor", "node_modules":
-		return true
-	case "bin":
-		return filepath.Dir(path) == root
-	}
-	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
-}
-
 // modules is the directories under root holding a go.mod, from the root.
+// internal/modules walks them, and skips what go would skip.
 func modules(root string) ([]string, error) {
-	finding := &finding{root: root}
-	return finding.out, filepath.WalkDir(root, finding.visit)
-}
-
-// finding is a walk of a tree for its modules, and the ones found so
-// far, from the root.
-type finding struct {
-	root string
-	out  []string
-}
-
-// visit reads one entry: a directory go would skip is skipped, and a
-// go.mod names its directory a module.
-func (found *finding) visit(path string, entry fs.DirEntry, err error) error {
-	if err != nil {
-		return err
-	}
-	if entry.IsDir() {
-		skip := path != found.root &&
-			skipped(found.root, path, entry.Name())
-		if skip {
-			return filepath.SkipDir
-		}
-		return nil
-	}
-	if entry.Name() == "go.mod" {
-		// the path is under the root the walk began at, so Rel can
-		rel, _ := filepath.Rel(found.root, filepath.Dir(path))
-		found.out = append(found.out, rel)
-	}
-	return nil
+	return findmodules.Dirs(root)
 }
 
 // packages finds every module under root and asks go for the packages in

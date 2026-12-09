@@ -34,13 +34,15 @@ func newPriorityApprover(path string) (*priorityApprover, error) {
 		principal: policy.Principal(), cleanup: cleanup}, nil
 }
 
-type prioritySigner func(context.Context, priority.Request, string, io.Writer) ([]byte, error)
+type prioritySigner func(context.Context, priority.Request, string,
+	io.Writer) ([]byte, error)
 
 // approve shows the exact lane, directory and command before invoking the
 // SSH agent. It refuses a request whose signed fields would describe a
 // different command from the one shown to the operator.
-func (approver *priorityApprover) approve(ctx context.Context, request priority.Request,
-	lane, dir string, command []string, out io.Writer, sign prioritySigner) ([]byte, error) {
+func (approver *priorityApprover) approve(ctx context.Context,
+	request priority.Request, lane, dir string, command []string,
+	out io.Writer, sign prioritySigner) ([]byte, error) {
 	digest, summary, err := priority.Describe(lane, dir, command)
 	if err != nil {
 		return nil, err
@@ -63,7 +65,8 @@ func priorityApproverForMachine() (*priorityApprover, error) {
 	}
 	approver, err := newPriorityApprover(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("set up the machine priority signer in %s: %w", path, err)
+		return nil, fmt.Errorf("set up the machine priority signer in %s: %w",
+			path, err)
 	}
 	return approver, err
 }

@@ -28,7 +28,7 @@ func lintVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 		)
 		return nil
 	}
-	found, err := lintFound(rules, here, call)
+	found, err := lintFound(rules, here, call, cfg.Scope())
 	if err != nil {
 		return err
 	}
@@ -54,8 +54,17 @@ func lintVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 }
 
 // lintFound is what the rules find: in the whole tree, or with --since
-// in the files changed between that revision and HEAD.
+// in the files changed between that revision and HEAD. Run from a
+// directory below the root, only the findings in that directory.
 func lintFound(
+	rules lint.Lint, here repo.Repo, call pzm.Call, scope string,
+) ([]lint.Finding, error) {
+	found, err := lintRan(rules, here, call)
+	return lint.InScope(found, scope), err
+}
+
+// lintRan is lintFound before the scope is applied.
+func lintRan(
 	rules lint.Lint, here repo.Repo, call pzm.Call,
 ) ([]lint.Finding, error) {
 	if call.Given("since") {

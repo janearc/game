@@ -1,0 +1,68 @@
+fingerprint 2
+commit 4e17881161f7a81fa0b07ff4cc077997396e0069
+tree c6c82f2f99ad2d696b55b921c7977d9b09bb2948
+dirty false
+package cmd/game code 17781 tests 33132 statements 6906 covered 6003 coverage 86.9 declared 1083 packages-passed 1
+package gameconfig code 13 tests 60 statements 1 covered 1 coverage 100.0 declared 2 packages-passed 1
+package internal/config code 3291 tests 5835 statements 1149 covered 1105 coverage 96.2 declared 275 packages-passed 1
+package internal/contain code 393 tests 1148 statements 122 covered 111 coverage 91.0 declared 35 packages-passed 1
+package internal/count code 40 tests 35 statements 4 covered 4 coverage 100.0 declared 2 packages-passed 1
+package internal/coverprofile code 27 tests 25 statements 7 covered 6 coverage 85.7 declared 1 packages-passed 1
+package internal/evidence code 976 tests 2416 statements 362 covered 336 coverage 92.8 declared 107 packages-passed 1
+package internal/fingerprint code 972 tests 1131 statements 309 covered 304 coverage 98.4 declared 37 packages-passed 1
+package internal/gittest code 842 tests 780 statements 348 covered 347 coverage 99.7 declared 39 packages-passed 1
+package internal/keys code 717 tests 2435 statements 242 covered 236 coverage 97.5 declared 62 packages-passed 1
+package internal/lanes code 2463 tests 5174 statements 942 covered 851 coverage 90.3 declared 182 packages-passed 1
+package internal/leftover code 21 tests 59 statements 4 covered 4 coverage 100.0 declared 3 packages-passed 1
+package internal/lint code 2045 tests 3800 statements 769 covered 751 coverage 97.7 declared 136 packages-passed 1
+package internal/modules code 587 tests 849 statements 194 covered 186 coverage 95.9 declared 29 packages-passed 1
+package internal/mutants code 3452 tests 6987 statements 1160 covered 1132 coverage 97.6 declared 201 packages-passed 1
+package internal/never code 186 tests 569 statements 89 covered 78 coverage 87.6 declared 16 packages-passed 1
+package internal/patch code 236 tests 778 statements 87 covered 87 coverage 100.0 declared 33 packages-passed 1
+package internal/priority code 699 tests 593 statements 291 covered 232 coverage 79.7 declared 24 packages-passed 1
+package internal/procgroup code 61 tests 158 statements 8 covered 8 coverage 100.0 declared 3 packages-passed 1
+package internal/reach code 1118 tests 2240 statements 373 covered 373 coverage 100.0 declared 85 packages-passed 1
+package internal/release code 2645 tests 5216 statements 1070 covered 976 coverage 91.2 declared 165 packages-passed 1
+package internal/repo code 823 tests 1545 statements 285 covered 241 coverage 84.6 declared 81 packages-passed 1
+package internal/repotest code 62 tests 155 statements 9 covered 9 coverage 100.0 declared 7 packages-passed 1
+package internal/sample code 493 tests 1324 statements 165 covered 165 coverage 100.0 declared 29 packages-passed 1
+package internal/seal code 104 tests 93 statements 25 covered 25 coverage 100.0 declared 6 packages-passed 1
+package internal/signature code 502 tests 773 statements 164 covered 164 coverage 100.0 declared 37 packages-passed 1
+package internal/stack code 886 tests 1919 statements 315 covered 309 coverage 98.1 declared 50 packages-passed 1
+package internal/sticky code 361 tests 1105 statements 153 covered 137 coverage 89.5 declared 31 packages-passed 1
+package internal/sweep code 581 tests 1416 statements 168 covered 155 coverage 92.3 declared 45 packages-passed 1
+package internal/toolchain code 90 tests 141 statements 33 covered 31 coverage 93.9 declared 5 packages-passed 1
+total code 42467 tests 81891 statements 15754 covered 14367 coverage 91.2 declared 2811 packages-passed 30 packages 30
+sha256 b4d07dd27427c9ea8e8aa2a82cf1b9f62a6ce23757085ef22de89e13ededf82e
+
+unhashed
+timing cmd/game (sealed)
+timing gameconfig (sealed)
+timing internal/config (sealed)
+timing internal/contain (sealed)
+timing internal/count (sealed)
+timing internal/coverprofile (sealed)
+timing internal/evidence (sealed)
+timing internal/fingerprint (sealed)
+timing internal/gittest (sealed)
+timing internal/keys (sealed)
+timing internal/lanes (sealed)
+timing internal/leftover (sealed)
+timing internal/lint (sealed)
+timing internal/modules (sealed)
+timing internal/mutants (sealed)
+timing internal/never (sealed)
+timing internal/patch (sealed)
+timing internal/priority (sealed)
+timing internal/procgroup (sealed)
+timing internal/reach (sealed)
+timing internal/release (sealed)
+timing internal/repo (sealed)
+timing internal/repotest (sealed)
+timing internal/sample (sealed)
+timing internal/seal (sealed)
+timing internal/signature (sealed)
+timing internal/stack (sealed)
+timing internal/sticky (sealed)
+timing internal/sweep (sealed)
+timing internal/toolchain (sealed)

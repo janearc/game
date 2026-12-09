@@ -32,7 +32,9 @@ $ game release push v1.2.3 --publish
 
 `--publish` confirms a push outside this machine; add `--sign` if you want
 to sign the tag. `game check` formats files in place. commit any changes it
-leaves before preparing the release. the installed game needs a baked
+leaves before preparing the release.
+
+the installed game needs a baked
 never-words list to pass sweep and prepare a release; see
 [first-time setup](getting-started.md#2-game-config) and
 [project configuration](guide.md#tell-game-about-a-project).
@@ -41,13 +43,18 @@ never-words list to pass sweep and prepare a release; see
 
 [getting started](getting-started.md) takes a project from configuration to
 its first release.
+
 this is what comes after: keeping a project on game, release after
 release. each part is something game does that you cannot see from the
 verbs, with the command that shows it.
 
 ## the road is the source; the dist is releases
 
-the road takes every commit. the dist takes only releases: `game release`
+a local road, a path, takes every commit. a remote road, a url such as a
+private repository on GitHub, takes only main and the rc branches, as
+rc-v0.1.13: `game push` refuses any other branch there.
+
+the dist takes only releases: `game release`
 prepares a flat commit on the dist's main without the road's working
 history. if the released tree already matches the dist's main, game reuses
 that commit instead of making another.
@@ -146,7 +153,9 @@ to pin one exact version instead, use go's own `tool` line:
 the `game` line asks for at least a version of the game on your PATH. the
 `tool` line pins one that go builds. pin with the tool line; refuse an
 old game with the `game` line. replace the example version with the release
-you need. a fresh tool build has no baked never-words list, so use your
+you need.
+
+a fresh tool build has no baked never-words list, so use your
 configured, stamped Game binary for sweep and release.
 
 ## .mutants names lines whole
@@ -256,7 +265,9 @@ capture matched that commit.
 
 then it fetches the dist's main and prepares the tree without the `omit`
 paths. it makes one commit on that main as its parent, or reuses main if its
-tree already matches. it sweeps the release tree again for fixed patterns,
+tree already matches.
+
+it sweeps the release tree again for fixed patterns,
 the never-words, the author and your config's setting values. it does not
 sweep the road's history. any hit refuses the release.
 
@@ -270,7 +281,9 @@ identify the same location. an existing non-game hook is left untouched, and
 Git can bypass hooks.
 
 a commit that passes is kept at `refs/game/release/TAG` in this
-repository. what a release writes, then: the
+repository.
+
+what a release writes, then: the
 guard, what the checks build in `bin/`, the dist's main fetched, and
 that one ref. the ref can point to the existing dist commit when its tree
 already matches.
@@ -339,7 +352,9 @@ one, and its release says so to everyone who takes it.
 Game publishes a branch and its claim in one atomic push. The claim lives
 at `refs/game/pairing`. The road must support atomic multi-ref pushes
 and allow writes to that namespace. Upgrade all writers before relying
-on exclusive concurrent claims. Game still recognizes existing claims on
+on exclusive concurrent claims.
+
+Game still recognizes existing claims on
 branches. If publication fails, the local commit can be retried with
 `game push`.
 

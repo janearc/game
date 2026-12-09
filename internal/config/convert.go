@@ -423,11 +423,12 @@ var compared = []struct {
 }
 
 // notCompared is the fields of a Config that two configs of one
-// repository may differ in: what names a file, what is derived, and the
-// game line, which a Game5 does not carry.
+// repository may differ in: what names a file, what is derived, the
+// game line, which a Game5 does not carry, and the scope, which is where
+// the person stood and no setting.
 var notCompared = []string{
 	"named", "namedBy", "dotfile", "minGame", "asksGame", "askedBy",
-	"warnings",
+	"warnings", "scope",
 }
 
 // Differences is what two configs say differently, one line to a field,

@@ -54,6 +54,35 @@ type Options struct {
 	qualifier func(Stacked) error
 	signed    bool   // the tag is signed with the caller's own git settings
 	branch    string // dist's branch the push goes to, empty for main
+	// carried is a file put into the release tree that the source
+	// commit does not hold; none when its path is empty.
+	carried carried
+}
+
+// carried is a file a release puts into its tree: its path there and
+// its body.
+type carried struct {
+	path string
+	body string
+}
+
+// Carrying is the options with a file put into the release tree at path,
+// with body, that the source commit does not hold: a record made after
+// the source was chosen, as the release's fingerprint is. the working
+// tree is not touched.
+func (asked Options) Carrying(path, body string) Options {
+	asked.carried = carried{path: path, body: body}
+	return asked
+}
+
+// withCarried is the release tree with the carried file put in, or the
+// tree as it was when nothing is carried.
+func withCarried(here repo.Repo, asked Options, tree string) (string,
+	error) {
+	if asked.carried.path == "" {
+		return tree, nil
+	}
+	return here.TreeWithFile(tree, asked.carried.path, asked.carried.body)
 }
 
 // For is a release of the project name to dist at tag, with nothing
@@ -318,7 +347,8 @@ func Preflight(here repo.Repo, asked Options) error {
 }
 
 // Prepare makes the release commit and keeps it at ref(tag) for its push.
-// it refuses if the sweep finds anything.
+// the carried file, if any, is put in its tree before the commit. it
+// refuses if the sweep finds anything.
 func Prepare(here repo.Repo, asked Options) (*Result, error) {
 	if err := CheckGitEnvironment(); err != nil {
 		return nil, err
@@ -328,6 +358,9 @@ func Prepare(here repo.Repo, asked Options) (*Result, error) {
 		return nil, err
 	}
 	tree, current, _, err := plan(here, asked)
+	if err == nil {
+		tree, err = withCarried(here, asked, tree)
+	}
 	if err != nil {
 		return nil, err
 	}

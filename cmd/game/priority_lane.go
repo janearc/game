@@ -30,14 +30,16 @@ func queueWithPriority(known laneSet, kind, dir string,
 		return optionalPriority(queue, required, err)
 	}
 	queue = queue.Prioritizing(&lanes.PriorityPolicy{Signers: signers,
-		Principal: policy.Principal(), SpentDir: filepath.Join(dir, "priority-spent"),
+		Principal:  policy.Principal(),
+		SpentDir:   filepath.Join(dir, "priority-spent"),
 		PolicyPath: path, PolicyFingerprint: policy.Fingerprint()})
 	return queue, cleanup, nil
 }
 
 // optionalPriority keeps ordinary unsigned work running if the optional
 // priority policy is absent or unusable. Priority requests fail clearly.
-func optionalPriority(queue lanes.Queue, required bool, err error) (lanes.Queue, func(), error) {
+func optionalPriority(queue lanes.Queue, required bool,
+	err error) (lanes.Queue, func(), error) {
 	if required {
 		return queue, nil, fmt.Errorf("priority policy: %w", err)
 	}

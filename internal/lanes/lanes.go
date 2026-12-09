@@ -144,7 +144,11 @@ func Commanding(dir, command string) Run {
 // PriorityCommanding preserves argument boundaries for an approval; the
 // caller must execute these exact words after it takes the lane.
 func PriorityCommanding(dir string, argv []string) Run {
-	return Run{dir: dir, command: strings.Join(argv, " "), argv: slices.Clone(argv)}
+	return Run{
+		dir:     dir,
+		command: strings.Join(argv, " "),
+		argv:    slices.Clone(argv),
+	}
 }
 
 // Mutating is a mutation run of the tree with that many workers, or its

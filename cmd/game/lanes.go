@@ -374,7 +374,7 @@ type laned struct{ do verb }
 // verb found.
 func (held laned) run(here repo.Repo, cfg config.Config,
 	call pzm.Call) error {
-	if !hasGoMod(here) {
+	if !hasModules(here) {
 		return held.do(here, cfg, call)
 	}
 	taken, err := suiteLane(here, lanesOf(cfg))

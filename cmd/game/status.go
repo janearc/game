@@ -54,7 +54,12 @@ const longCost = 10.0 // defined here: tenths matter under ten seconds
 // statusLine is one package as status says it: its key, where it
 // stands, the record it stands on, what moved since that record, and
 // its mutation result as the column says it.
+//
+// a module that could not be keyed is a line of its own, with its
+// directory as label and go's reason as unkeyed, and no key.
 type statusLine struct {
+	label    string
+	unkeyed  string
 	key      keys.Key
 	state    standing
 	last     evidence.Record
@@ -65,6 +70,9 @@ type statusLine struct {
 // said is the line's state as status says it: the standing, and the
 // words for a key that cannot see a module it links.
 func (line statusLine) said() string {
+	if line.unkeyed != "" {
+		return cannotBeKeyed + line.unkeyed
+	}
 	if line.key.Unversioned() {
 		return line.state.String() + unseenWords
 	}
@@ -77,18 +85,24 @@ func statusVerb(here repo.Repo, cfg config.Config, out io.Writer) error {
 	return status(here, cfg, nil, out, os.Stderr)
 }
 
-// status says, for each package of the module that has tests, whether
+// status says, for each package of each module that has tests, whether
 // its result is current, stale or never tested, keyed as a plain game
-// check runs the tests. it runs no test and writes nothing. a damaged
-// record is said on errs and read past.
+// check runs the tests. it runs no test and writes nothing.
+//
+// a damaged record is said on errs and read past. a nested module's
+// packages are named from the repository root.
 func status(here repo.Repo, cfg config.Config, by runner,
 	out, errs io.Writer) error {
-	if !hasGoMod(here) {
+	if !hasModules(here) {
 		fmt.Fprintln(out, "status: no go.mod, so no go tests to say")
 		return nil
 	}
-	measured := count.Positive(cfg.CoverFloor())
-	made, err := testKeys(here.Dir(), cfg, by, measured)
+	found, err := modulesUnder(here.Dir(), nil)
+	if err != nil {
+		return err
+	}
+	made, failed, err := keyedSome(here.Dir(), found, cfg, by,
+		count.Positive(cfg.CoverFloor()))
 	if err != nil {
 		return err
 	}
@@ -97,16 +111,27 @@ func status(here repo.Repo, cfg config.Config, by runner,
 		return err
 	}
 	defer store.Close()
+	lines, err := statusLines(store, made, errs)
+	if err != nil {
+		return err
+	}
+	lines = append(lines, unkeyedLines(failed)...)
+	sayStatus(out, namerOf(here.Dir(), found), lines)
+	return nil
+}
+
+// statusLines is where each key stands, in the order of the keys.
+func statusLines(store *evidence.Store, made []keys.Key,
+	errs io.Writer) ([]statusLine, error) {
 	lines := make([]statusLine, count.Nothing, len(made))
 	for _, key := range made {
 		line, err := standingOf(store, key, errs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		lines = append(lines, line)
 	}
-	sayStatus(out, config.Module(here.Dir()), lines)
-	return nil
+	return lines, nil
 }
 
 // standingOf is where one key stands: filed, filed earlier under
@@ -228,35 +253,41 @@ func readPast(err error, errs io.Writer) error {
 	return nil
 }
 
-// sayStatus says the lines in columns, the packages named under the
-// module, and then the count of each standing. the mutation column goes
-// after rapid.
+// sayStatus says the lines in columns, the packages named by name, and
+// then the count of each standing. the mutation column goes after rapid.
 //
 // a line whose key cannot see a module it links says so after its state,
 // which widens that column for every line, and the last line counts them.
-func sayStatus(out io.Writer, module string, lines []statusLine) {
+func sayStatus(out io.Writer, name packageNamer, lines []statusLine) {
 	width, stateAt := len("PACKAGE"), stateWidth
 	for _, line := range lines {
-		width = max(width, len(shortName(module, line.key.Package)))
-		stateAt = max(stateAt, len(line.said()))
+		width = max(width, len(line.named(name)))
+		if line.unkeyed == "" {
+			stateAt = max(stateAt, len(line.said()))
+		}
 	}
 	sayRow(out, width, stateAt, "PACKAGE", "STATE", "LAST", "COVER",
 		"COST", "RAPID", "MUTATION")
 	tally := make([]int, len(standingNames))
 	var cost float64
-	var costless, unseen int
+	var costless, unseen, unkeyed int
 	for _, line := range lines {
+		if line.unkeyed != "" {
+			sayRow(out, width, stateAt, line.label, line.said())
+			unkeyed++
+			continue
+		}
 		tally[line.state]++
 		if line.key.Unversioned() {
 			unseen++
 		}
-		name := shortName(module, line.key.Package)
+		named := line.named(name)
 		if line.state == untested {
-			sayRow(out, width, stateAt, name, line.said(), "", "",
+			sayRow(out, width, stateAt, named, line.said(), "", "",
 				"", rapidOf(line.key), line.mutation)
 			continue
 		}
-		sayRow(out, width, stateAt, name, line.said(),
+		sayRow(out, width, stateAt, named, line.said(),
 			verdict(line.last.Passed), percent(line.last.Coverage),
 			seconds(line.last.Seconds), rapidOf(line.key),
 			line.mutation)
@@ -274,6 +305,9 @@ func sayStatus(out io.Writer, module string, lines []statusLine) {
 	if count.Positive(unseen) {
 		said += fmt.Sprintf("; %d with a linked module whose edits "+
 			"are not seen, which check --stale always runs", unseen)
+	}
+	if count.Positive(unkeyed) {
+		said += fmt.Sprintf("; %d modules that cannot be keyed", unkeyed)
 	}
 	fmt.Fprintln(out, said)
 }

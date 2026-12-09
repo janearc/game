@@ -96,22 +96,17 @@ func aslrGo(dir string, args []string, by runner, out io.Writer) error {
 	if word, _, said := verbWord(args); said {
 		return fmt.Errorf("aslr go: %q is a word", word)
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "cmd"))
+	listed, err := commandsToBuild(dir, "aslr go: ")
 	if err != nil {
-		return fmt.Errorf("aslr go: no cmd/ directory to build")
+		return err
 	}
 	err = makeBin(dir)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		program := filepath.Join("bin", name)
-		_, err := by(dir, "go", "build", "-trimpath", "-o", program,
-			"./cmd/"+name)
+	for _, each := range listed {
+		_, err := by(each.dir(dir), "go", "build", "-trimpath", "-o",
+			each.output(dir), each.Package)
 		if err != nil {
 			return err
 		}

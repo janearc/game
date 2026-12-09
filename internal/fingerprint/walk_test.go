@@ -267,51 +267,21 @@ func TestFileNameIsTheTagsAndOneFiles(t *testing.T) {
 	}
 }
 
-// write files it where it says, and what is filed verifies.
-func TestWriteFilesTheFingerprintUnderMetrics(t *testing.T) {
-	here, dir := at(t, clean())
-	filed, err := fingerprint.Write(here, made(), "v1.0.0")
-	if err != nil || filed != ".game5/metrics/fingerprint-v1.0.0.txt" {
-		t.Fatalf("filed %q, err %v", filed, err)
-	}
-	body, err := os.ReadFile(filepath.Join(dir, filed))
-	if err != nil || string(body) != made().Text() {
-		t.Fatalf("what was filed: %v\n%s", err, body)
-	}
-	if err := fingerprint.Verify(string(body)); err != nil {
-		t.Fatal(err)
+// a release's fingerprint is at its name under metrics in the release.
+func TestPathIsTheNameUnderMetrics(t *testing.T) {
+	if got := fingerprint.Path("v1.0.0"); got !=
+		".game5/metrics/fingerprint-v1.0.0.txt" {
+		t.Errorf("v1.0.0 is at %q", got)
 	}
 }
 
-// the anti-test: a folder that cannot be made, a name that is a folder
-// and a repository that is not there are errors, and nothing escapes.
-func TestAntiWriteRefusesWhatItCannotFile(t *testing.T) {
-	blocked, dir := at(t, clean())
-	put(t, dir, ".game5", "a file where the folder goes")
-	if _, err := fingerprint.Write(blocked, made(), "v1"); err == nil {
-		t.Fatal("filed under a file")
-	}
-	taken, dir := at(t, clean())
-	name := filepath.Join(dir, fingerprint.Folder, fingerprint.FileName("v1"))
-	if err := os.MkdirAll(name, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fingerprint.Write(taken, made(), "v1"); err == nil {
-		t.Fatal("filed over a folder")
-	}
-	gone, folder := at(t, clean())
-	if err := os.Remove(folder); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fingerprint.Write(gone, made(), "v1"); err == nil {
-		t.Fatal("filed in a folder that is not there")
-	}
-	escape, dir := at(t, clean())
-	if _, err := fingerprint.Write(escape, made(), "../../x"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "..", "x.txt")); err == nil {
-		t.Fatal("a tag with dots left the repository")
+// the anti-test: a tag of dots and slashes is still one file under
+// metrics, never a path out of it.
+func TestAntiPathKeepsATagUnderMetrics(t *testing.T) {
+	got := fingerprint.Path("../../x")
+	if filepath.ToSlash(filepath.Dir(got)) != fingerprint.Folder ||
+		strings.Contains(got, "/../") {
+		t.Errorf("../../x is at %q", got)
 	}
 }
 

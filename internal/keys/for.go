@@ -37,6 +37,17 @@ type file struct {
 func For(
 	tree fs.FS, list Lister, dir string, ask Asked,
 ) ([]Key, error) {
+	return ForIn(tree, dir, list, dir, ask)
+}
+
+// ForIn is For of the module at dir in a tree rooted at top: go is asked
+// at dir, and files are read from tree, top's, and named from top.
+//
+// A nested module is keyed so, with top its repository: a package it
+// links from elsewhere in it, as replace ../ does, is hashed as its own.
+func ForIn(
+	tree fs.FS, top string, list Lister, dir string, ask Asked,
+) ([]Key, error) {
 	version, err := list.GoVersion(dir)
 	if err != nil {
 		return nil, err
@@ -54,7 +65,7 @@ func For(
 		world[pkgs[i].ImportPath] = &pkgs[i]
 	}
 	common := commonInputs(version, settings, ask)
-	read := &reader{root: newTree(tree, dir), seen: map[string]string{}}
+	read := &reader{root: newTree(tree, top), seen: map[string]string{}}
 	var keys []Key
 	for _, pkg := range testable(pkgs) {
 		inputs, err := read.inputs(world, pkg)
@@ -143,9 +154,11 @@ func rapidInput(ask Asked) Input {
 // the directory a symbolic link points to, so a root reached through
 // one is told by both names.
 type tree struct {
-	files    fs.FS
-	roots    []string
-	relative map[string]string // absolute directory -> relative spelling, empty when outside
+	files fs.FS
+	roots []string
+	// relative is each absolute directory's spelling from the root,
+	// empty when it is outside.
+	relative map[string]string
 }
 
 // newTree is the files of dir, which is the root.

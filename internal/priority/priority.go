@@ -77,7 +77,8 @@ func (request Request) valid(now time.Time) error {
 // queue, digest and nonce, a known lane, a plain ticket name, and an expiry
 // after the issue time by no more than Lifetime.
 func (request Request) shape() error {
-	if request.Version != 1 || !hexDigest(request.Queue) || !validLane(request.Lane) ||
+	if request.Version != 1 || !hexDigest(request.Queue) ||
+		!validLane(request.Lane) ||
 		!validTicket(request.Ticket) || !hexDigest(request.Digest) ||
 		!hexDigest(request.Nonce) {
 		return errors.New("invalid priority request")
@@ -122,8 +123,8 @@ func Verify(ctx context.Context, request Request, signature []byte,
 	if err := request.valid(now); err != nil {
 		return err
 	}
-	if request.Queue != queue || request.Lane != lane || request.Ticket != ticket ||
-		request.Digest != digest {
+	if request.Queue != queue || request.Lane != lane ||
+		request.Ticket != ticket || request.Digest != digest {
 		return errors.New("priority request does not match this queue ticket")
 	}
 	if signers == "" || principal == "" {
@@ -169,12 +170,13 @@ func VerifyAndConsume(ctx context.Context, request Request, signature []byte,
 // they are not an authorization boundary against another process with the
 // same filesystem privileges.
 func VerifyQueued(ctx context.Context, request Request, signature []byte,
-	queue, lane, ticket, entry, digest, signers, principal, spentDir string) error {
+	queue, lane, ticket, entry, digest, signers, principal,
+	spentDir string) error {
 	if err := request.shape(); err != nil {
 		return err
 	}
-	if request.Queue != queue || request.Lane != lane || request.Ticket != ticket ||
-		request.Digest != digest {
+	if request.Queue != queue || request.Lane != lane ||
+		request.Ticket != ticket || request.Digest != digest {
 		return errors.New("priority request does not match this queue ticket")
 	}
 	if signers == "" || principal == "" || spentDir == "" {
@@ -330,7 +332,8 @@ func MarkStarted(dir string, request Request, entry string) error {
 // Sign asks an SSH agent or private-key provider to approve this request.
 // key is a public-key path for an agent, or a private-key path accepted by
 // ssh-keygen. errs remains attached to the operator's terminal for prompts.
-func Sign(ctx context.Context, request Request, key string, errs io.Writer) ([]byte, error) {
+func Sign(ctx context.Context, request Request, key string,
+	errs io.Writer) ([]byte, error) {
 	if err := request.valid(time.Now()); err != nil {
 		return nil, err
 	}

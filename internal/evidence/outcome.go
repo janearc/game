@@ -93,7 +93,8 @@ func outcomeName(pkg, sum, mutant string) (string, error) {
 	return path.Join(dir, mutant+ending), nil
 }
 
-// FileOutcome keeps the strongest verdict observed and reports whether it wrote.
+// FileOutcome keeps the strongest verdict observed and reports whether it
+// wrote.
 func (store *Store) FileOutcome(made Outcome) (bool, error) {
 	where, err := outcomeName(made.Package, made.Sum, made.Mutant)
 	if err != nil {

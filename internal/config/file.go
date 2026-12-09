@@ -72,7 +72,7 @@ type file struct {
 // opening line, then what is indented under it.
 type project struct {
 	Name spoken   `opening:"the project's name"`
-	Road []spoken `config:"road,1+" help:"a dirty remote, which takes every commit; there may be several"`
+	Road []spoken `config:"road,1+" help:"a dirty remote; a remote road takes only main and rcs; there may be several"`
 	Dist []spoken `config:"dist,1+" help:"a clean remote, which only a release push sends to; there may be several"`
 	Set  []spoken `config:"set,2+" help:"a value this project is given, a name and its value"`
 }

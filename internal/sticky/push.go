@@ -29,14 +29,17 @@ func Push(here repo.Repo, road, branch string) (string, error) {
 	current, _, _ := strings.Cut(listed, "\t")
 	// Pin the branch update to the tree inspected above.
 	branchSpec := tip + ":" + ref
-	plain := func() (string, error) { return here.Git("push", "--porcelain", "--", road, branchSpec) }
+	plain := func() (string, error) {
+		return here.Git("push", "--porcelain", "--", road, branchSpec)
+	}
 	if entry == "" && current == "" {
 		return plain()
 	}
 
 	// A new claim on the same branch has a distinct token. A stale release
 	// may never delete it, even after the earlier owner has gone.
-	added, err := here.Git("log", "--first-parent", "--diff-filter=A", "-1", "--format=%H", tip, "--", stickyFile)
+	added, err := here.Git("log", "--first-parent", "--diff-filter=A", "-1",
+		"--format=%H", tip, "--", stickyFile)
 	if err != nil {
 		return "", err
 	}
@@ -46,7 +49,8 @@ func Push(here repo.Repo, road, branch string) (string, error) {
 	if added == "" {
 		return "", fmt.Errorf("cannot identify the pairing claim on %s", branch)
 	}
-	token, err := here.GitIn(branch+"\n"+added+"\n", "hash-object", "-w", "--stdin")
+	token, err := here.GitIn(branch+"\n"+added+"\n",
+		"hash-object", "-w", "--stdin")
 	if err != nil {
 		return "", err
 	}
@@ -57,7 +61,8 @@ func Push(here repo.Repo, road, branch string) (string, error) {
 		}
 		update = ":" + claimRef
 	} else if current != "" && current != token {
-		return "", fmt.Errorf("another pairing claim holds the road; unstick it before publishing %s", branch)
+		return "", fmt.Errorf("another pairing claim holds the road; "+
+			"unstick it before publishing %s", branch)
 	} else if current == "" {
 		// A road first used by older versions can have the file and no
 		// coordination ref yet. Adopt its branch or refuse a competing one.
@@ -66,7 +71,8 @@ func Push(here repo.Repo, road, branch string) (string, error) {
 			return "", err
 		}
 		if existing != nil && existing.branch != branch {
-			return "", fmt.Errorf("%s already holds the road on %s", existing.holder, existing.branch)
+			return "", fmt.Errorf("%s already holds the road on %s",
+				existing.holder, existing.branch)
 		}
 	}
 	return here.Git("push", "--porcelain", "--atomic",

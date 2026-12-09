@@ -82,7 +82,8 @@ func mutantsAsked(call pzm.Call) (mutantArgs, error) {
 	if call.Given("package") {
 		told.packages = call.List("package")
 		if len(told.packages) == 0 {
-			return told, errors.New("--package requires a directory; use . for the module root")
+			return told, errors.New("--package requires a directory; " +
+				"use . for the module root")
 		}
 	}
 	if word, _, said := verbWord(call.Args()); said {
@@ -170,8 +171,8 @@ const (
 )
 
 // defaultWorkers is how many mutants run at once with no --workers: the
-// processors game may use (GOMAXPROCS, which the dotfile's limit holds)
-// less workerMargin, and one at the least.
+// processors game may use (the Go processor count, which the dotfile's
+// limit holds) less workerMargin, and one at the least.
 func defaultWorkers() int {
 	return max(runtime.GOMAXPROCS(count.Nothing)-workerMargin, count.One)
 }

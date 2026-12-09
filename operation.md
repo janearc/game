@@ -271,7 +271,9 @@ lane after the tests lane, and holds both to its end.
 For a package-only invocation such as `game test -- ./plain` or
 `game test -- all`, Go resolves the package patterns and their imports.
 When the project declares GPU packages, forwarding Go options or named
-source files takes the GPU lane conservatively. For example,
+source files takes the GPU lane conservatively.
+
+For example,
 `game test -- ./plain -run TestOne` can wait for GPU capacity even if
 the selected test only uses the CPU.
 

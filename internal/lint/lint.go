@@ -525,8 +525,10 @@ var allowed = map[string]bool{
 
 // Run lints the go and markdown files git tracks, or would track, in
 // here, or every one when it is no repository. it adds staticcheck,
-// drops what the allowances let off and sorts by file and line. git is
-// asked through here, so a test gives a repository whose git is a mock.
+// drops what the allowances let off and sorts by file and line.
+//
+// it runs staticcheck once in each module. git is asked through here, so
+// a test gives a repository whose git is a mock.
 func (rules Lint) Run(here repo.Repo) ([]Finding, error) {
 	files, err := tracked(here)
 	if err != nil {
@@ -549,7 +551,8 @@ func (rules Lint) Run(here repo.Repo) ([]Finding, error) {
 		return nil, err
 	}
 	if hasGo {
-		out = append(out, staticcheck(here.Dir(), wholeTree)...)
+		groups := wholeModules(here.Dir())
+		out = append(out, staticchecks(here.Dir(), groups)...)
 	}
 	return rules.kept(out), nil
 }
@@ -559,8 +562,9 @@ func (rules Lint) Run(here repo.Repo) ([]Finding, error) {
 // linted, and the rules that read a file read only those files.
 //
 // staticcheck, which reads a package, runs on the packages that hold a
-// changed go file and on no other. the skip and allow rules apply as
-// they do to Run. a rev git cannot find is refused by name.
+// changed go file and on no other, once in each module that holds one.
+// the skip and allow rules apply as they do to Run. a rev git cannot
+// find is refused by name.
 func (rules Lint) RunSince(here repo.Repo, rev string) ([]Finding, error) {
 	changed, err := here.Changed(rev, "HEAD")
 	if err != nil {
@@ -578,8 +582,9 @@ func (rules Lint) RunSince(here repo.Repo, rev string) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	if packages := packagesOf(files); len(packages) > count.Nothing {
-		out = append(out, staticcheck(here.Dir(), packages...)...)
+	if len(packagesOf(files)) > count.Nothing {
+		groups := changedModules(here.Dir(), files)
+		out = append(out, staticchecks(here.Dir(), groups)...)
 	}
 	return rules.kept(out), nil
 }
@@ -652,7 +657,8 @@ func goProject(root *os.Root, files []string) (bool, error) {
 		}
 	}
 	found := false
-	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(path string,
+		entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

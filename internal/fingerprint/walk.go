@@ -15,14 +15,16 @@ import (
 	"github.com/janearc/game/internal/signature"
 )
 
-// pathspecFiled leaves the filed fingerprints out of the dirty check, so
-// filing one does not make the tree the next is taken of dirty.
+// pathspecFiled leaves filed fingerprints out of the dirty check: a
+// release before v0.5.7 wrote its own in the working tree, and that one
+// must not make the tree the next release is taken of dirty.
 const pathspecFiled = ":(exclude,glob)" + Folder + "/" + FilePrefix + "*" +
 	FileSuffix
 
 // CountTests inventories test declarations in one tracked test file: its
 // top level functions named Test or Fuzz and then not a lower case letter,
-// taking the matching *T or *F parameter. Subtests and the *M harness are excluded.
+// taking the matching *T or *F parameter. Subtests and the *M harness are
+// excluded.
 func CountTests(body []byte) (int, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), "", body,
 		parser.SkipObjectResolution)
@@ -41,7 +43,8 @@ func CountTests(body []byte) (int, error) {
 // isTest is whether a declaration is a function go test runs.
 func isTest(function *ast.FuncDecl) bool {
 	if function.Recv != nil || function.Type.Params.NumFields() != 1 ||
-		function.Type.Results.NumFields() != 0 || function.Type.TypeParams.NumFields() != 0 {
+		function.Type.Results.NumFields() != 0 ||
+		function.Type.TypeParams.NumFields() != 0 {
 		return false
 	}
 	pointer, ok := function.Type.Params.List[0].Type.(*ast.StarExpr)
@@ -142,8 +145,9 @@ func identify(here repo.Repo) (Identity, error) {
 }
 
 // Clean is whether the working tree has no change, tracked or untracked,
-// that is not a filed fingerprint. a release files one in its own tree,
-// and the next release must not find the tree dirty for it.
+// that is not a filed fingerprint. a release now carries its own in the
+// release commit, but those before v0.5.7 left one in the tree, and the
+// next release must not find the tree dirty for it.
 func Clean(here repo.Repo) (bool, error) {
 	changes, err := here.Git("status", "--porcelain", "--", ".",
 		pathspecFiled)

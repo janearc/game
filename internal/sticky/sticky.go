@@ -83,14 +83,17 @@ func holder(here repo.Repo, road string) (*Claim, error) {
 		return nil, nil
 	}
 	if _, err := here.GitIn(strings.Join(tips, "\n")+"\n", "fetch",
-		"--quiet", "--no-tags", "--no-write-fetch-head", "--stdin", "--", road); err != nil {
-		return nil, fmt.Errorf("%s will not give its advertised tips: %w", road, err)
+		"--quiet", "--no-tags", "--no-write-fetch-head", "--stdin", "--",
+		road); err != nil {
+		return nil, fmt.Errorf("%s will not give its advertised tips: %w",
+			road, err)
 	}
 	var queries strings.Builder
 	for _, tip := range tips {
 		fmt.Fprintf(&queries, "%s:%s\n", tip, stickyFile)
 	}
-	answer, err := here.GitIn(queries.String(), "cat-file", "--batch-check=%(objecttype)")
+	answer, err := here.GitIn(queries.String(),
+		"cat-file", "--batch-check=%(objecttype)")
 	if err != nil {
 		return nil, err
 	}

@@ -188,6 +188,14 @@ func (here Repo) treeWithLicense(rev string, omit []string,
 	return here.indexed(rev, omit, licence.add)
 }
 
+// TreeWithFile is the tree of a revision, which may be a tree, with the
+// body added at the path at. like TreeWithout it builds a temporary
+// index, so the working tree is not touched.
+func (here Repo) TreeWithFile(rev, at, body string) (string, error) {
+	file := &adding{at: here, body: body, path: at}
+	return here.indexed(rev, nil, file.add)
+}
+
 // adding is a file to write into a temporary index: its body, and the
 // path it is committed at.
 type adding struct {

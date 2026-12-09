@@ -24,8 +24,10 @@ func cleanVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 func clean(here repo.Repo, cfg config.Config, cache bool, by runner,
 	out io.Writer) error {
 	for _, dir := range cleanable(here) {
+		rel, _ := filepath.Rel(here.Dir(), dir)
+		rel = filepath.ToSlash(rel)
 		if _, err := by(dir, "go", "clean", "./..."); err != nil {
-			return err
+			return inModule(rel, err)
 		}
 		if !cache {
 			continue
@@ -33,7 +35,7 @@ func clean(here repo.Repo, cfg config.Config, cache bool, by runner,
 		if _, err := by(
 			dir, "go", "clean", "-cache", "-testcache",
 		); err != nil {
-			return err
+			return inModule(rel, err)
 		}
 	}
 	var gone int
@@ -122,12 +124,17 @@ func sweepBin(here repo.Repo, bin string) (int, error) {
 }
 
 // cleanable returns directories go clean can work in.
+//
+// a tree check finds Go in, a root module or nested ones, is cleaned in
+// each of its modules. one whose modules cannot be listed is cleaned at
+// its root, and go clean says what is wrong with the go.mod.
+//
 // a stack checkout has no module at its root, only a go.work.
 // go clean ./... fails there, so game cleans each member instead.
 // a tree with no go has nothing for go to clean.
 func cleanable(here repo.Repo) []string {
-	if hasGoMod(here) {
-		return []string{here.Dir()}
+	if hasModules(here) {
+		return moduleDirsOr(here.Dir())
 	}
 	work, err := os.ReadFile(here.Path("go.work"))
 	if err != nil {

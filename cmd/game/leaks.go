@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/repo"
@@ -47,24 +45,20 @@ func leaksGo(dir string, args []string, by runner, out io.Writer) error {
 	if word, _, said := verbWord(args); said {
 		return fmt.Errorf("%w; %q is a word", errLeakWords, word)
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "cmd"))
+	listed, err := commandsToBuild(dir, "leaks go: ")
 	if err != nil {
-		return fmt.Errorf("leaks go: no cmd/ directory to build")
+		return err
 	}
 	err = makeBin(dir)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		program := filepath.Join("bin", entry.Name())
-		if _, err := by(dir, "go", "build", "-trimpath", "-o", program,
-			"./cmd/"+entry.Name()); err != nil {
+	for _, each := range listed {
+		if _, err := by(each.dir(dir), "go", "build", "-trimpath", "-o",
+			each.output(dir), each.Package); err != nil {
 			return err
 		}
-		if err := runLeaks(by, dir, program, nil, out); err != nil {
+		if err := runLeaks(by, dir, each.program(), nil, out); err != nil {
 			return err
 		}
 	}

@@ -84,16 +84,19 @@ func collectVerb(here repo.Repo, cfg config.Config, call pzm.Call) error {
 // before it starts and after it ends.
 func collectReach(here repo.Repo, cfg config.Config, by runner,
 	asked reachAsked, out io.Writer) error {
-	if !hasGoMod(here) {
+	if !hasModules(here) {
 		return errors.New("reach: no go.mod, so no go tests to collect")
 	}
-	module := config.Module(here.Dir())
-	measured := count.Positive(cfg.CoverFloor())
-	made, err := testKeys(here.Dir(), cfg, by, measured)
+	scope, err := reachScopeOf(here.Dir())
 	if err != nil {
 		return err
 	}
-	key, err := keyNamed(made, module, asked.pkg)
+	measured := count.Positive(cfg.CoverFloor())
+	made, err := scope.keys(cfg, by, measured)
+	if err != nil {
+		return err
+	}
+	key, err := scope.keyed(made, asked.pkg)
 	if err != nil {
 		return err
 	}
@@ -102,12 +105,13 @@ func collectReach(here repo.Repo, cfg config.Config, by runner,
 		return err
 	}
 	defer store.Close()
-	name := shortName(module, key.Package)
+	name := scope.name(key.Package)
 	fmt.Fprintf(out, "reach: collecting %s: one build, then each test "+
 		"alone, %d at once; %s\n", name, asked.workers,
 		lastCost(store, key.Package))
+	module, rel := scope.moduleOf(key.Package)
 	plan := reach.Plan{Root: store.Root(), Dir: here.Dir(), Module: module,
-		Key: key, Workers: asked.workers, Timeout: reachTimeout,
+		Rel: rel, Key: key, Workers: asked.workers, Timeout: reachTimeout,
 		Clock: asked.clock}
 	if rapidOf(key) != "" && count.Positive(cfg.RapidChecks()) {
 		checks := cfg.RapidChecks()
@@ -120,7 +124,7 @@ func collectReach(here repo.Repo, cfg config.Config, by runner,
 		return err
 	}
 	if !keptKey(out, key, func() ([]keys.Key, error) {
-		return testKeys(here.Dir(), cfg, by, measured)
+		return scope.keys(cfg, by, measured)
 	}) {
 		return nil
 	}
@@ -186,7 +190,7 @@ func keyNamed(made []keys.Key, module, word string) (keys.Key, error) {
 	})
 	if at < count.Nothing {
 		return keys.Key{}, fmt.Errorf("reach: %s is not a package of "+
-			"this module that has tests", word)
+			"module %s that has tests", word, module)
 	}
 	return made[at], nil
 }
@@ -209,13 +213,15 @@ func importPath(module, word string) string {
 // evidence reaches. it runs no test and writes nothing.
 func reachAnswer(here repo.Repo, cfg config.Config, by runner,
 	words []string, out io.Writer) error {
-	if !hasGoMod(here) {
+	if !hasModules(here) {
 		fmt.Fprintln(out, "reach: no go.mod, so no go tests to say")
 		return nil
 	}
-	module := config.Module(here.Dir())
-	made, err := testKeys(here.Dir(), cfg, by,
-		count.Positive(cfg.CoverFloor()))
+	scope, err := reachScopeOf(here.Dir())
+	if err != nil {
+		return err
+	}
+	made, err := scope.keys(cfg, by, count.Positive(cfg.CoverFloor()))
 	if err != nil {
 		return err
 	}
@@ -224,12 +230,12 @@ func reachAnswer(here repo.Repo, cfg config.Config, by runner,
 		return err
 	}
 	defer store.Close()
-	chosen, lacking, err := chooseReach(store, made, module, words)
+	chosen, lacking, err := chooseReach(store, made, scope, words)
 	if err != nil {
 		return err
 	}
 	for _, key := range chosen {
-		if err := answerOne(out, module, store, key); err != nil {
+		if err := answerOne(out, scope, store, key); err != nil {
 			return err
 		}
 	}
@@ -246,11 +252,11 @@ func reachAnswer(here repo.Repo, cfg config.Config, by runner,
 // chooseReach is the keys of the packages named, or with none named,
 // of the stale packages that have evidence, and how many stale have
 // none.
-func chooseReach(store *evidence.Store, made []keys.Key, module string,
+func chooseReach(store *evidence.Store, made []keys.Key, scope reachScope,
 	words []string) ([]keys.Key, int, error) {
 	var chosen []keys.Key
 	for _, word := range words {
-		key, err := keyNamed(made, module, word)
+		key, err := scope.keyed(made, word)
 		if err != nil {
 			return nil, count.Nothing, err
 		}
@@ -283,9 +289,9 @@ func chooseReach(store *evidence.Store, made []keys.Key, module string,
 
 // answerOne says which of one package's tests the change since its
 // newest evidence reaches.
-func answerOne(out io.Writer, module string, store *evidence.Store,
+func answerOne(out io.Writer, scope reachScope, store *evidence.Store,
 	key keys.Key) error {
-	name := shortName(module, key.Package)
+	name := scope.name(key.Package)
 	cov, was, ok, err := reach.Newest(store, key.Package)
 	if err != nil {
 		return err

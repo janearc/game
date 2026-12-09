@@ -137,9 +137,11 @@ package current that go will run again.
 ## check and cover, hardened
 
 a measured check removes `bin/.cover/go-rapid.out`, `go-plain.out`,
-`go.out` and `go.html` before the groups run. a profile read afterwards
-is one this run wrote; a group that passed and wrote none is named, even
-when an earlier run left a file at its path. a link at any of those
+`go.out` and `go.html` before the groups run, and for a nested module
+its own profiles, `html.out` and its `html-` part and `go-` report. a
+profile read afterwards is one this run wrote, even over an old file.
+
+a group that passed and wrote none is named. a link at any of those
 names is removed, and what it pointed at is left alone.
 
 bin and bin/.cover are made, cleared, and the merged profile read and

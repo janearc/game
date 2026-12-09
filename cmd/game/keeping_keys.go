@@ -26,8 +26,11 @@ type moduleKeyed struct {
 }
 
 // moduleKeys keys the packages of the module at dir and of every module
-// nested under it, as check runs them, asking go by by. a module that
-// cannot be keyed is said by its directory, and the others still are.
+// nested under it, as check runs them, asking go by by. files are read
+// from dir, so what a nested module links from the root is seen.
+//
+// a module that cannot be keyed is said by its directory, and the
+// others still are.
 func moduleKeys(dir string, cfg config.Config, by runner,
 	measured bool) moduleKeyed {
 	found := moduleKeyed{byDir: map[string]keys.Key{},
@@ -40,8 +43,9 @@ func moduleKeys(dir string, cfg config.Config, by runner,
 	if !slices.Contains(mods, ".") {
 		mods = append([]string{"."}, mods...)
 	}
-	for _, rel := range mods {
-		made, err := testKeys(filepath.Join(dir, rel), cfg, by, measured)
+	for _, one := range keysEach(dir, moduleList(mods), cfg, by,
+		measured) {
+		rel, made, err := one.module.Rel, one.made, one.err
 		if err != nil {
 			found.why[rel] = err.Error()
 			if rel == "." {

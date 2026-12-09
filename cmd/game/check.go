@@ -12,6 +12,7 @@ import (
 
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
+	"github.com/janearc/game/internal/modules"
 	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/game/internal/sticky"
 	"github.com/janearc/puzzlemouth/pzm"
@@ -117,7 +118,7 @@ func checkWith(here repo.Repo, cfg config.Config, by runner,
 		return err
 	}
 	done()
-	if !hasGoMod(here) {
+	if !hasModules(here) {
 		fmt.Fprintln(
 			out,
 			"check: no go.mod, so nothing for gofmt, vet or go "+
@@ -135,16 +136,21 @@ func checkWith(here repo.Repo, cfg config.Config, by runner,
 }
 
 // checkInLane is check once it has its lane: gofmt, vet, the tests and
-// the cover floor, in that order, the first to fail ending it.
+// the cover floor, in that order, the first to fail ending it. vet runs
+// once in each module of the tree.
 //
 // gofmt formats rather than refuses: its format is no one's choice, so a
 // file it would change is changed, named on out, and the check goes on.
 func checkInLane(here repo.Repo, cfg config.Config, by runner,
 	out io.Writer, ask coverAsk) error {
+	mods := modulesToVet(here.Dir())
 	done := checkProgress(out, ask.live, "formatting")
 	command := by.command()
-	gofmt := gofmtFor(here.Dir(), command, os.Stderr)
-	said, err := command(here.Dir(), gofmt, "-l", "-w", ".")
+	// one gofmt for the tree, given the files the search for modules
+	// would read, nested modules' among them; it is the one of the
+	// newest go line among the modules, so it reads the newest syntax.
+	gofmt := gofmtFor(newestGoDir(here.Dir(), mods), command, os.Stderr)
+	said, err := formatGo(here.Dir(), gofmt, command)
 	done()
 	if err != nil {
 		return err
@@ -154,7 +160,7 @@ func checkInLane(here repo.Repo, cfg config.Config, by runner,
 			strings.ReplaceAll(changed, "\n", " "))
 	}
 	done = checkProgress(out, ask.live, "vetting")
-	_, err = command(here.Dir(), "go", "vet", "./...")
+	err = vetEach(here.Dir(), mods, command)
 	done()
 	if err != nil {
 		return err
@@ -173,13 +179,17 @@ func checkInLane(here repo.Repo, cfg config.Config, by runner,
 // said, as check does; what it could not file is said on errs.
 func testedAndFiled(dir string, cfg config.Config, by runner,
 	out, errs io.Writer, ask coverAsk, measured bool) error {
+	found, err := modulesUnder(dir, nil)
+	if err != nil {
+		return err
+	}
 	done := checkProgress(out, ask.live, "recording test inputs")
-	pending := beforeTests(dir, cfg, by, measured, errs)
+	pending := beforeTestsOf(dir, found, cfg, by, measured, errs)
 	done()
-	err := ranOrSealed(dir, cfg, by.command(), out, errs, testRun{
-		measured: measured, fresh: ask.fresh,
+	err = ranOrSealed(dir, cfg, by.command(), out, errs, testRun{
+		measured: measured, fresh: ask.fresh, modules: found,
 		heard:  heardBy(pending, ask.seal),
-		listed: staleLister(dir, cfg, pending, out, ask),
+		listed: staleLister(dir, found, cfg, pending, out, ask),
 		live:   ask.live}, pending, ask.seal)
 	done = checkProgress(out, ask.live, "recording test results")
 	pending.file(time.Now(), errs)
@@ -223,6 +233,14 @@ type testGroup struct {
 	checks   int
 	// timeout is the config's limit for go test; zero gives no flag.
 	timeout time.Duration
+	// module is the directory of the group's module from the repository
+	// root, slash separated; empty for the root's own module.
+	module string
+	// dir is where the group's go test runs: its module's directory.
+	dir string
+	// top is the repository root as a whole path, which a nested
+	// group's profile is written under.
+	top string
 }
 
 // timeoutFlag is go test's flag for how long a test binary may run.
@@ -236,10 +254,40 @@ const rapidVariable = "RAPID_CHECKS"
 // but it changes the test binary go keeps a cached result for.
 const unlinked = "game.rapidChecks"
 
-// profile is where the group's cover profile is kept, before the groups'
-// are merged into goProfile.
+// nested is whether the group is of a module below the root.
+func (group testGroup) nested() bool {
+	return group.module != "" && group.module != modules.Root
+}
+
+// profile is where the group's cover profile is kept, from the
+// repository root, before the groups' are merged into goProfile. a
+// nested module's name is in it, so no two modules share one.
 func (group testGroup) profile() string {
-	return filepath.Join(goFolder, "go-"+group.name+".out")
+	if !group.nested() {
+		return filepath.Join(goFolder, "go-"+group.name+".out")
+	}
+	return filepath.Join(goFolder,
+		"go-"+moduleSlug(group.module)+"-"+group.name+".out")
+}
+
+// profileAt is the profile as go test is told it. the root's own groups
+// run at the root and name it from there, as they always have. a nested
+// group runs in its module, where a relative path would land under the
+// module, so it is named by its whole path under the root.
+func (group testGroup) profileAt() string {
+	if !group.nested() {
+		return group.profile()
+	}
+	return filepath.Join(group.top, group.profile())
+}
+
+// label is the group's name as check says it: with its module's
+// directory before it, for a nested module.
+func (group testGroup) label() string {
+	if !group.nested() {
+		return group.name
+	}
+	return group.module + " " + group.name
 }
 
 // command is the group's go test, as the program and its words: a cover
@@ -262,7 +310,7 @@ func (group testGroup) command(measured, fresh bool) (string, []string) {
 		args = append(args, "-count=1")
 	}
 	if measured {
-		args = append(args, "-coverprofile="+group.profile())
+		args = append(args, "-coverprofile="+group.profileAt())
 	}
 	if count.None(group.checks) {
 		return "go", append(args, group.packages...)
@@ -282,10 +330,13 @@ func (group testGroup) command(measured, fresh bool) (string, []string) {
 // when measured, each group keeps a cover profile, and when all pass the
 // profiles are merged into goProfile. go caches a run with -coverprofile
 // and writes the profile again from the cache. fresh runs use -count=1.
+//
+// it tests the module at dir alone: a stack's modules are each given.
 func tests(dir string, cfg config.Config, by runner, out io.Writer,
 	measured, fresh bool) error {
 	return testsFor(dir, cfg, by, out, testRun{measured: measured, fresh: fresh,
-		heard: func(string) {}})
+		heard:   func(string) {},
+		modules: []modules.Module{{Rel: modules.Root}}})
 }
 
 // testRun is how testsFor runs the tests: measured, fresh, and who hears
@@ -294,72 +345,81 @@ type testRun struct {
 	measured, fresh bool
 	live            bool
 	heard           func(said string)
-	// listed is what the packages to run are asked of; nil is the
-	// ordinary listing.
+	// listed is what each module's packages to run are asked of, in the
+	// module's directory; nil is the ordinary listing.
 	listed lister
+	// modules is the modules whose tests run; nil is every module
+	// under the directory, found.
+	modules []modules.Module
 }
 
-// testsFor asks go to test each package. when fresh, -count=1 forces
-// execution. heard is given what each go test said, failed or not.
+// testsFor asks go to test each package of each module, in the module's
+// directory. when fresh, -count=1 forces execution. heard is given what
+// each go test said, failed or not.
 func testsFor(dir string, cfg config.Config, by runner, out io.Writer,
 	run testRun) error {
-	measured, fresh := run.measured, run.fresh
-	withRapid := count.Positive(cfg.RapidChecks())
-	list := testable
-	if run.listed != nil {
-		list = run.listed
-	}
 	done := checkProgress(out, run.live, "finding test packages")
-	plain, rapid, err := list(dir, withRapid, by)
-	if err != nil {
-		done()
-		return err
-	}
-	groups := []testGroup{
-		{name: "rapid", packages: rapid, checks: cfg.RapidChecks(),
-			timeout: cfg.Timeout()},
-		{name: "plain", packages: plain, timeout: cfg.Timeout()},
-	}
-	if measured {
-		err := makeProfileFolder(dir)
-		if err != nil {
-			done()
-			return err
-		}
-		if err := clearProfiles(dir, groups); err != nil {
-			done()
-			return err
-		}
+	groups, err := groupsOf(dir, cfg, by, run)
+	if err == nil && run.measured {
+		err = readyProfiles(dir, groups)
 	}
 	done()
-	// every group runs whatever the others said, so every failure is
-	// seen, as one go test ./... would show them.
-	var failed error
+	if err != nil {
+		return err
+	}
+	kept, failed := runGroups(groups, by, out, run)
+	if failed != nil || !run.measured {
+		return failed
+	}
+	return mergeInto(dir, kept)
+}
+
+// readyProfiles makes the folder the profiles go in and clears what an
+// earlier run left there.
+func readyProfiles(dir string, groups []testGroup) error {
+	if err := makeProfileFolder(dir); err != nil {
+		return err
+	}
+	return clearProfiles(dir, groups)
+}
+
+// runGroups runs each group that has packages, in its module's
+// directory, whatever the others said, so every failure is seen, as one
+// go test ./... would show them. the first failure of each module is
+// kept, a nested one named by its directory, and all are returned.
+func runGroups(groups []testGroup, by runner, out io.Writer,
+	run testRun) ([]testGroup, error) {
 	var kept []testGroup
+	var failures []error
+	failedIn := map[string]bool{}
 	for _, group := range groups {
 		if count.None(len(group.packages)) {
 			continue
 		}
-		program, words := group.command(measured, fresh)
-		var said string
-		var err error
-		if run.live {
-			said, err = checkTestsLive(dir, program, out, group.name, words...)
-		} else {
-			said, err = by(dir, program, words...)
-		}
-		run.heard(said)
-		if run.live {
-			failed = cmp.Or(failed, err)
-		} else {
-			failed = cmp.Or(failed, sayTests(out, said, err))
+		err := runGroup(group, by, out, run)
+		if err != nil && !failedIn[group.module] {
+			failedIn[group.module] = true
+			failures = append(failures, inModule(group.module, err))
 		}
 		kept = append(kept, group)
 	}
-	if failed != nil || !measured {
-		return failed
+	return kept, joined(failures)
+}
+
+// runGroup is one group's go test, what it said given to run.heard and,
+// unless live, said on out.
+func runGroup(group testGroup, by runner, out io.Writer,
+	run testRun) error {
+	program, words := group.command(run.measured, run.fresh)
+	if run.live {
+		said, err := checkTestsLive(group.dir, program, out, group.label(),
+			words...)
+		run.heard(said)
+		return err
 	}
-	return mergeInto(dir, kept)
+	said, err := by(group.dir, program, words...)
+	run.heard(said)
+	return sayTests(out, said, err)
 }
 
 // sayTests prints go test's lines, less the packages with no tests, and

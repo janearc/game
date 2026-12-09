@@ -48,9 +48,10 @@ install the latest release with Go:
 go install github.com/janearc/game/cmd/game@latest
 ```
 
-put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if GOBIN is
+put `$(go env GOPATH)/bin` on your PATH, or `$(go env GOBIN)` if `GOBIN` is
 set. this binary can run game, but has no configured never-words list: its
 `game sweep` cannot report a clean tree, and it cannot prepare a release.
+
 for a stamped build with your own list, clone the source and build game from
 it:
 
@@ -73,10 +74,15 @@ release a project.
 
 In Game’s own module, or outside a Go module, install copies the running
 binary to `~/.local/bin/game`, replacing an
-existing file there. put `~/.local/bin` on your PATH. `--dir DIR` chooses
+existing file there. put `~/.local/bin` on your PATH.
+
+`--dir DIR` chooses
 another directory; `GAME_INSTALL_DIR` supplies the default when `--dir`
-is absent. In another Go module, install copies each previously built
+is absent.
+
+In another Go module, install copies each previously built
 `bin/NAME` for the directories under `cmd/`. Run `game build` first.
+
 A missing binary stops installation during preflight. A later I/O
 error can leave earlier commands installed.
 
@@ -91,7 +97,9 @@ use that name in these examples.
 
 `game build --unattended` skips a configured `pre-build` target and says it
 did so. use it on a machine that cannot run that target, such as a hosted
-runner without the project's sources. it sets `GAME_UNATTENDED` for nested
+runner without the project's sources.
+
+it sets `GAME_UNATTENDED` for nested
 game builds, which also skip `pre-build`; a nonempty `GAME_UNATTENDED` in
 the environment has the same effect. checks in the skipped target do not run.
 
@@ -406,9 +414,13 @@ ref; it does **not** publish.
 
 Go may reuse successful package tests from its own cache, so edits to docs
 and some comments can leave test results reusable. Go reruns tests when the
-test build, applicable flags, or inputs it records change. Go reports
+test build, applicable flags, or inputs it records change.
+
+Go reports
 reused results as `(cached)`. Coverage floors still apply, and configured
-test targets still run their commands. Use
+test targets still run their commands.
+
+Use
 `game release TAG --fresh` or `game release stack TAG --fresh` when the tests
 depend on services, subprocess inputs, files outside the module, or
 environment variables read during package initialization.

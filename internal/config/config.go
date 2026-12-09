@@ -61,6 +61,7 @@ type Config struct {
 	author   string
 	words    string             // the sweep's word list, one per line
 	name     string             // the project, from .game's name line
+	scope    string             // where the person stood, see Scoped
 	projects map[string]Project // yours, one block per project
 	// named is the project's name. Load sets it, and namedBy says where it
 	// came from.
@@ -241,7 +242,8 @@ func (cfg Config) Includes() []Member { return slices.Clone(cfg.includes) }
 // Stacked is the config with its stack and its theirs replaced and no
 // includes: the stack with each include's members laid in it.
 func (cfg Config) Stacked(members []Member, theirs []string) Config {
-	cfg.stack, cfg.theirs, cfg.includes = slices.Clone(members), slices.Clone(theirs), nil
+	cfg.stack, cfg.includes = slices.Clone(members), nil
+	cfg.theirs = slices.Clone(theirs)
 	return cfg
 }
 
@@ -328,7 +330,8 @@ func (cfg Config) Lanes() []Lane { return slices.Clone(cfg.lanes) }
 // A block may say several roads and several dists. game never chooses
 // among them: a verb that needs one asks which.
 type Project struct {
-	// roads are the dirty remotes, which take every commit: game push.
+	// roads are the dirty remotes: game push. a local road takes every
+	// commit; a remote road takes only main and rc branches.
 	roads []string
 
 	// dists are the clean remotes, which only game release push sends to.
@@ -349,8 +352,8 @@ func (project Project) DefaultRoad() string { return project.defaultRoad }
 // DefaultDist is the dist marked default, or empty.
 func (project Project) DefaultDist() string { return project.defaultDist }
 
-// Roads are the dirty remotes, which take every commit, in the order the
-// block says them.
+// Roads are the dirty remotes, in the order the block says them. a local
+// road takes every commit; a remote road takes only main and rc branches.
 func (project Project) Roads() []string { return slices.Clone(project.roads) }
 
 // Dists are the clean remotes, which only a release push sends to, in the
@@ -684,18 +687,22 @@ func Load(whose, home, repo string) (Config, error) {
 
 // ReadProjectSettings reads the builder's configured values for one project.
 // Repository files and hooks are outside this operation.
-func ReadProjectSettings(whose, home, project string) (map[string]string, error) {
+func ReadProjectSettings(whose, home,
+	project string) (map[string]string, error) {
 	if whose == "" {
 		return nil, nil
 	}
 	cfg := defaults(home, "")
-	if err := cfg.fold(filepath.Join(whose, ".config", "game", "config"), home, true); err != nil {
+	path := filepath.Join(whose, ".config", "game", "config")
+	if err := cfg.fold(path, home, true); err != nil {
 		return nil, err
 	}
 	cfg.applyProjectSettings(project)
 	return cfg.set, nil
 }
 
+// applyProjectSettings lays the named project's block of settings over
+// the ones already set, the block's winning where both say a name.
 func (cfg *Config) applyProjectSettings(project string) {
 	for name, value := range cfg.projects[project].set {
 		if cfg.set == nil {

@@ -16,7 +16,7 @@ import (
 // the rest when it fails; with no module there is nothing to check.
 func TestCheckAsksGofmtVetAndTestsInTurn(t *testing.T) {
 	t.Parallel()
-	module := map[string]string{"go.mod": "module x\n"}
+	module := map[string]string{"go.mod": "module x\n", "a.go": "package x\n"}
 	// the keys of what check files are made before the tests run
 	keyed := "root: go list -deps -test -json=ImportPath,ForTest," +
 		"DepOnly,Dir,Deps,Module,GoFiles,CgoFiles,CFiles,CXXFiles," +
@@ -26,7 +26,7 @@ func TestCheckAsksGofmtVetAndTestsInTurn(t *testing.T) {
 	settings := "root: go env GOFLAGS GOOS GOARCH CGO_ENABLED " +
 		"GOEXPERIMENT GO386 GOAMD64 GOARM GOARM64 GOMIPS GOMIPS64 " +
 		"GOPPC64 GORISCV64 GOWASM"
-	all := []string{"root: go env GOROOT", "root: gofmt -l -w .",
+	all := []string{"root: go env GOROOT", "root: gofmt -l -w a.go",
 		"root: go vet ./...", "root: go env GOVERSION", settings, keyed,
 		"root: go env GOVERSION", "root: go test ./..."}
 	for _, each := range []struct {
@@ -39,7 +39,7 @@ func TestCheckAsksGofmtVetAndTestsInTurn(t *testing.T) {
 		// gofmt formats what it names, and the check goes on
 		{"gofmt has words", &asked{gives: map[string]string{
 			"gofmt": "a.go\nb.go\n"}}, "", ""},
-		{"gofmt fails", &asked{fail: "gofmt"}, "root: gofmt -l -w .",
+		{"gofmt fails", &asked{fail: "gofmt"}, "root: gofmt -l -w a.go",
 			"no: root: gofmt"},
 		{"vet fails", &asked{fail: "go vet"}, "root: go vet ./...",
 			"no: root: go vet"},
@@ -111,7 +111,8 @@ func TestReleaseChecksEachInTurn(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	cfg := gamed(t, stepTo(t, ran, "test"), stepTo(t, ran, "build"),
 		stepTo(t, ran, "test-more"))
-	work := cleaned(t, "root", map[string]string{"go.mod": "module x\n"})
+	work := cleaned(t, "root", map[string]string{"go.mod": "module x\n",
+		"a.go": "package x\n"})
 	stand := &asked{}
 	if err := releaseChecks(work, cfg, releaseCheckAsk{}, stand.run,
 		&bytes.Buffer{}); err != nil {

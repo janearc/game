@@ -7,6 +7,7 @@ import "github.com/janearc/game/internal/config"
 // path expansion uses home. Project settings override global settings.
 // A missing config returns no settings. This reads no repository files
 // and runs no hooks.
-func ProjectSettings(configHome, home, project string) (map[string]string, error) {
+func ProjectSettings(configHome, home,
+	project string) (map[string]string, error) {
 	return config.ReadProjectSettings(configHome, home, project)
 }

@@ -45,7 +45,8 @@ func previewRoadMerge(here repo.Repo, cfg config.Config, out io.Writer) error {
 	}
 	shallow, err := readyGit(scratch, "rev-parse", "--is-shallow-repository")
 	if err != nil || strings.TrimSpace(shallow) != "false" {
-		return fmt.Errorf("pull preview: road has shallow history; readiness is unknown")
+		return fmt.Errorf("pull preview: road has shallow history; " +
+			"readiness is unknown")
 	}
 	if err := readyAttach(here, scratch); err != nil {
 		return fmt.Errorf("pull preview: local objects: %w", err)
@@ -94,7 +95,8 @@ func previewBranch(here repo.Repo) (string, string, error) {
 
 // previewHistory refuses incomplete or rewritten local commit history.
 func previewHistory(here repo.Repo) error {
-	shallow, err := here.GitEnv(readyEnv(), "rev-parse", "--is-shallow-repository")
+	shallow, err := here.GitEnv(readyEnv(), "rev-parse",
+		"--is-shallow-repository")
 	if err != nil || shallow != "false" {
 		return fmt.Errorf("pull preview: shallow or unreadable history; " +
 			"readiness is unknown")
@@ -140,7 +142,8 @@ func sayRoadPreview(here repo.Repo, scratch, branch, base, tip string,
 	}
 	fmt.Fprintf(out, "pull preview: local %s %s\n", branch, base)
 	fmt.Fprintf(out, "pull preview: road %s %s\n", branch, tip)
-	fmt.Fprintf(out, "pull preview: local ahead %d; road ahead %d\n", ahead, behind)
+	fmt.Fprintf(out, "pull preview: local ahead %d; road ahead %d\n",
+		ahead, behind)
 	if behind == 0 {
 		fmt.Fprintln(out, "pull preview: local branch already contains the road")
 		return nil

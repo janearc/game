@@ -44,7 +44,8 @@ func installVerb(here repo.Repo, _ config.Config, call pzm.Call) error {
 // game install run in barkeep's checkout reinstalled game.
 func isOtherModule(here repo.Repo) bool {
 	if _, err := os.Stat(here.Path("go.mod")); err != nil {
-		return false
+		listed, _ := commandsOf(here.Dir())
+		return len(listed) > 0
 	}
 	return !isGameModule(here)
 }
@@ -53,16 +54,16 @@ func isOtherModule(here repo.Repo) bool {
 // names them. It builds nothing: if any command is not built, it says
 // which and installs none.
 func installCommands(here repo.Repo, dir string, out io.Writer) error {
-	entries, err := os.ReadDir(here.Path("cmd"))
+	listed, err := commandsOf(here.Dir())
 	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	if _, err := os.ReadDir(here.Path("cmd")); err != nil && len(listed) == 0 {
 		return fmt.Errorf("install: no commands under cmd: %w", err)
 	}
 	var names []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
+	for _, each := range listed {
+		name := each.Name
 		if _, err := os.Stat(here.Path("bin", name)); err != nil {
 			return fmt.Errorf("install: bin/%s is not built; "+
 				"run game build first", name)
@@ -70,7 +71,8 @@ func installCommands(here repo.Repo, dir string, out io.Writer) error {
 		names = append(names, name)
 	}
 	if len(names) == 0 {
-		return errors.New("install: this module has no commands under cmd")
+		return errors.New("install: no module of this repository has " +
+			"commands under its cmd")
 	}
 	for _, name := range names {
 		built := here.Path("bin", name)

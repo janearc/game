@@ -134,8 +134,10 @@ func TestVerifyReportsHardeningFailure(t *testing.T) {
 	if err := verify(repoAt(dir), cfg, &out); err == nil {
 		t.Fatal("verify accepted an unreadable module")
 	}
-	if !strings.Contains(out.String(), `"step":"harden","state":"fail"`) {
-		t.Fatalf("hardening failure not reported: %q", out.String())
+	// a module that cannot be read is Go by check's rule, so the check
+	// runs and refuses it, before the build or harden is reached.
+	if !strings.Contains(out.String(), `"step":"check","state":"fail"`) {
+		t.Fatalf("an unreadable module not reported: %q", out.String())
 	}
 }
 

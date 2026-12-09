@@ -44,7 +44,7 @@ func costs(printed string) map[string]float64 {
 // none.
 func (plan Plan) plain(run Runner, rel string) map[string]float64 {
 	words := append([]string{"test", "-json", "-count=1"}, plan.Flags...)
-	printed, _ := plan.with(run, plan.Dir, plan.Env, "go",
+	printed, _ := plan.with(run, plan.moduleDir(), plan.Env, "go",
 		append(words, packageArg(rel))...)
 	return costs(printed)
 }

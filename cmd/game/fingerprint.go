@@ -14,6 +14,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/fingerprint"
+	"github.com/janearc/game/internal/modules"
 	"github.com/janearc/game/internal/repo"
 	"github.com/janearc/puzzlemouth/pzm"
 )
@@ -36,6 +37,9 @@ var errNoModule = errors.New("fingerprint: no go.mod, so no Go packages " +
 type sealing struct {
 	heard []string
 	taken *fingerprint.Taken
+	// taking, when a test gives it, runs once the fingerprint is taken
+	// and before the tree is looked at again; nil in every release.
+	taking func()
 }
 
 // fingerprintVerb is game fingerprint: the tests run with coverage, the
@@ -65,8 +69,12 @@ func fingerprintVerb(here repo.Repo, cfg config.Config,
 // what is not run, is said on errs.
 func fingerprintRun(here repo.Repo, cfg config.Config, by runner,
 	out, errs io.Writer) (fingerprint.Fingerprint, error) {
-	if !hasGoMod(here) {
+	if !hasModules(here) {
 		return fingerprint.Fingerprint{}, errNoModule
+	}
+	found, err := modulesUnder(here.Dir(), nil)
+	if err != nil {
+		return fingerprint.Fingerprint{}, err
 	}
 	held, err := suiteLanes(here, cfg)
 	if err != nil {
@@ -74,17 +82,26 @@ func fingerprintRun(here repo.Repo, cfg config.Config, by runner,
 	}
 	var said bytes.Buffer
 	seal := &sealing{}
-	pending := beforeTests(here.Dir(), cfg, by, true, errs)
-	err = ranOrSealed(here.Dir(), cfg, by.command(), &said, errs, testRun{
-		measured: true, heard: heardBy(pending, seal)}, pending, seal)
-	pending.file(time.Now(), errs)
-	err = cmp.Or(err, pending.skippedChanged(errs))
+	err = fingerprintTests(here.Dir(), cfg, by, &said, errs,
+		testRun{measured: true, modules: found}, seal)
 	letGo(held, err)
 	if err != nil {
 		_, _ = io.Copy(out, &said)
 		return fingerprint.Fingerprint{}, err
 	}
 	return fingerprintOf(here, seal)
+}
+
+// fingerprintTests keys the packages, runs the tests as ranOrSealed
+// does, and files what they said, as fingerprint does.
+func fingerprintTests(dir string, cfg config.Config, by runner, said,
+	errs io.Writer, ask testRun, seal *sealing) error {
+	pending := beforeTestsOf(dir, ask.modules, cfg, by, true, errs)
+	ask.heard = heardBy(pending, seal)
+	err := ranOrSealed(dir, cfg, by.command(), said, errs, ask, pending,
+		seal)
+	pending.file(time.Now(), errs)
+	return cmp.Or(err, pending.skippedChanged(errs))
 }
 
 // heardBy is who hears what each go test said: the filing, and the
@@ -103,10 +120,12 @@ func heardBy(pending *filing, seal *sealing) func(said string) {
 // (which is judged on every package) and the packages could be keyed.
 //
 // otherwise it is the ordinary run, and the fingerprint is made of the
-// whole profile.
+// whole profile. every module's packages are keyed, so a repository of
+// nested modules is taken by its entries too, named from its root.
 func ranOrSealed(dir string, cfg config.Config, by runner, out,
 	errs io.Writer, ask testRun, pending *filing, seal *sealing) error {
 	if seal == nil || !ask.measured || count.None(len(pending.keyed)) ||
+		count.Positive(len(pending.unkeyed)) ||
 		count.Positive(cfg.CoverFloor()) {
 		return testsFor(dir, cfg, by, out, ask)
 	}
@@ -116,25 +135,26 @@ func ranOrSealed(dir string, cfg config.Config, by runner, out,
 		return testsFor(dir, cfg, by, out, ask)
 	}
 	defer store.Close()
-	plan := sealedPlan(dir, pending, ask.fresh, errs)
+	plan := sealedPlan(dir, withNested(ask.modules), pending, ask.fresh,
+		errs)
 	taken, err := fingerprint.Take(store, plan, goTester{dir: dir,
 		cfg: cfg, by: by, out: out, run: ask, all: len(plan.Keys),
-		module: plan.Module}, errs)
+		module: plan.Module, found: plan.Modules}, errs)
 	seal.taken = &taken
 	pending.skipped = taken.Reused
-	sayReused(errs, plan.Module, taken.Reused)
+	sayReused(errs, namerOf(dir, ask.modules), taken.Reused)
 	if err == nil && count.None(len(taken.Ran)) {
 		err = emptyProfile(dir)
 	}
 	return err
 }
 
-// sealedPlan is what Take is told: the keys the filing made before the
-// tests, which are reusable, and
-// who says which packages kept their key.
-func sealedPlan(dir string, pending *filing,
+// sealedPlan is what Take is told: the modules nested ones name packages
+// by, nil for one module, the keys the filing made before the tests,
+// which are reusable, and who says which packages kept their key.
+func sealedPlan(dir string, nested []modules.Module, pending *filing,
 	fresh bool, errs io.Writer) fingerprint.Plan {
-	plan := fingerprint.Plan{Module: config.Module(dir),
+	plan := fingerprint.Plan{Module: config.Module(dir), Modules: nested,
 		Keys: map[string]fingerprint.Keyed{}, Fresh: fresh}
 	for pkg, key := range pending.keyed {
 		plan.Keys[pkg] = fingerprint.Keyed{Sum: key.Sum,
@@ -155,8 +175,8 @@ func sealedPlan(dir string, pending *filing,
 }
 
 // sayReused says how many packages were not run, their entries being
-// current, and their names when there are few.
-func sayReused(out io.Writer, module string, reused []string) {
+// current, and their names, as name gives them, when there are few.
+func sayReused(out io.Writer, name packageNamer, reused []string) {
 	if count.None(len(reused)) {
 		return
 	}
@@ -165,7 +185,7 @@ func sayReused(out io.Writer, module string, reused []string) {
 	if len(reused) <= fewNamed {
 		names := make([]string, count.Nothing, len(reused))
 		for _, pkg := range reused {
-			names = append(names, shortName(module, pkg))
+			names = append(names, name(pkg))
 		}
 		slices.Sort(names)
 		said += " (" + strings.Join(names, ", ") + ")"
@@ -191,8 +211,11 @@ func emptyProfile(dir string) error {
 // the way check --cover runs them, over those packages. when they are all
 // the packages that have tests it is the ordinary run of ./..., so a
 // check and this give go the same words.
+//
+// found is every module of a repository with nested ones, nil for one.
 type goTester struct {
 	dir, module string
+	found       []modules.Module
 	cfg         config.Config
 	by          runner
 	out         io.Writer
@@ -218,7 +241,7 @@ func (tester goTester) Run(packages []string) (string, []fingerprint.Cover,
 		ask); err != nil {
 		return strings.Join(said, "\n"), nil, err
 	}
-	covers, err := coversOf(tester.dir, tester.module)
+	covers, err := coversOf(tester.dir, tester.module, tester.found)
 	return strings.Join(said, "\n"), covers, err
 }
 
@@ -246,18 +269,20 @@ func listedOnly(wanted []string) lister {
 }
 
 // coversOf is the statements of each file the merged profile names, by
-// directory under the module. a file outside the module is an error.
-func coversOf(dir, module string) ([]fingerprint.Cover, error) {
+// directory under the module, or from the repository root by the module
+// that holds it when found has nested modules. a file outside the module,
+// or in no module, is an error.
+func coversOf(dir, module string, found []modules.Module) (
+	[]fingerprint.Cover, error) {
 	files, err := profileFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	var covers []fingerprint.Cover
 	for _, file := range files {
-		at, within := fingerprint.DirOfFile(file.path, module)
-		if !within {
-			return nil, fmt.Errorf("fingerprint: the profile names %s, "+
-				"which is not in module %s", file.path, module)
+		at, err := coveredDir(file.path, module, found)
+		if err != nil {
+			return nil, err
 		}
 		covers = append(covers, fingerprint.Cover{Dir: at,
 			Statements: file.count, Covered: file.ran})
@@ -279,29 +304,70 @@ func fingerprintOf(here repo.Repo, seal *sealing) (fingerprint.Fingerprint,
 			seal.taken.Results), nil
 	}
 	module := config.Module(here.Dir())
-	covers, err := coversOf(here.Dir(), module)
+	found, err := sealedModules(here.Dir())
 	if err != nil {
 		return fingerprint.Fingerprint{}, err
 	}
-	results := fingerprint.ParseResults(strings.Join(seal.heard, "\n"),
-		module)
+	covers, err := coversOf(here.Dir(), module, found)
+	if err != nil {
+		return fingerprint.Fingerprint{}, err
+	}
+	results := heardResults(strings.Join(seal.heard, "\n"), module, found)
 	return fingerprint.Build(who, sources, covers, results), nil
 }
 
+// carriedFile is a file a release carries in its tree: its path there
+// and its body. the zero one is none.
+type carriedFile struct {
+	path string
+	body string
+}
+
+// errFingerprintMoved is a fingerprint not taken of the commit released
+// in a clean tree: the tree moved while it was taken.
+var errFingerprintMoved = errors.New("the fingerprint is not of the " +
+	"commit released; the tree changed while it was taken, try again")
+
+// fromSource refuses a fingerprint that names a commit other than
+// source, or a dirty tree, saying which.
+func fromSource(made fingerprint.Fingerprint, source string) error {
+	who := made.Body.Identity
+	if who.Commit != source {
+		return fmt.Errorf("%w: it names %s, the release is %s",
+			errFingerprintMoved, who.Commit, source)
+	}
+	if who.Dirty {
+		return fmt.Errorf("%w: the tree was dirty", errFingerprintMoved)
+	}
+	return nil
+}
+
+// took runs what a test asked to run once the fingerprint is taken.
+func (seal *sealing) took() {
+	if seal.taking != nil {
+		seal.taking()
+	}
+}
+
 // fileFingerprint takes the fingerprint of the release's tree from the
-// tests its checks ran, files it under .game5/metrics for the tag and
-// says so on out.
-func fileFingerprint(here repo.Repo, tag string, seal *sealing,
-	out io.Writer) error {
+// tests its checks ran, as the file the release carries at its path
+// under .game5/metrics, and says so on out. it writes nothing. one not
+// of source, or taken while the tree moved, is refused.
+func fileFingerprint(here repo.Repo, tag, source string, seal *sealing,
+	out io.Writer) (carriedFile, error) {
 	made, err := fingerprintOf(here, seal)
-	if err != nil {
-		return err
+	if err == nil {
+		err = fromSource(made, source)
 	}
-	filed, err := fingerprint.Write(here, made, tag)
-	if err != nil {
-		return err
+	if err == nil {
+		seal.took()
+		err = releaseStillAt(here, source)
 	}
-	_, err = fmt.Fprintf(out, "release: fingerprint %s filed at %s\n",
-		made.Hash, filed)
-	return err
+	if err != nil {
+		return carriedFile{}, err
+	}
+	filed := carriedFile{path: fingerprint.Path(tag), body: made.Text()}
+	_, err = fmt.Fprintf(out, "release: fingerprint %s in the release "+
+		"at %s\n", made.Hash, filed.path)
+	return filed, err
 }

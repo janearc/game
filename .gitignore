@@ -6,6 +6,6 @@ bin/
 /game
 # `go build` run inside cmd/game writes the binary here
 /cmd/game/game
-# game release files its fingerprint here; it is a record of a release and
-# must not make the tree the next release is cut from dirty
+# a game release before v0.5.7 left its fingerprint here; one now ships
+# in the release commit, and this keeps an old one out of git status
 /.game5/metrics/fingerprint-*.txt

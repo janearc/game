@@ -290,7 +290,9 @@ func releaseChecks(here repo.Repo, cfg config.Config, ask releaseCheckAsk,
 	if err := lintClean(here, rules, ask.mean, out); err != nil {
 		return err
 	}
-	if hasGoMod(here) {
+	// the Go checks run where check finds Go: a root module, or nested
+	// ones with no go.work at the root, by the rule check keeps.
+	if hasModules(here) {
 		measured := releaseCover(ask)
 		if err := checkWith(here, cfg, by, out, measured); err != nil {
 			return err
@@ -357,10 +359,14 @@ func lintClean(here repo.Repo, rules lint.Lint, mean bool,
 // hardenBuilt is the harden layers beyond the source rules, over
 // binaries built now rather than whatever bin/ held: a stale bin/
 // audited clean would be a false claim about the tree being released.
+// a tree whose commands cannot be listed is refused, saying why.
 func hardenBuilt(here repo.Repo, cfg config.Config, by runner,
 	out io.Writer) ([]lint.Finding, error) {
-	if st, err := os.Stat(here.Path("cmd")); err == nil &&
-		st.IsDir() {
+	has, err := hasCommands(here.Dir())
+	if err != nil {
+		return nil, err
+	}
+	if has {
 		if err := buildBinaries(here, cfg, madeBy(here), by, out,
 			false); err != nil {
 			return nil, err
@@ -433,10 +439,11 @@ func releasePrepare(
 	if err := release.Preflight(here, opts); err != nil {
 		return err
 	}
-	err = checkedAndFiled(here, cfg, tag, source, ask, out)
+	filed, err := checkedAndFiled(here, cfg, tag, source, ask, out)
 	if err != nil {
 		return err
 	}
+	opts = opts.Carrying(filed.path, filed.body)
 	res, err := release.Prepare(here, opts)
 	if err != nil {
 		return err
@@ -454,21 +461,22 @@ func releasePrepare(
 }
 
 // checkedAndFiled runs the release's checks, refuses if the commit
-// changed while they ran, and files the fingerprint of the tests they
-// ran, for a tree that is a Go module.
+// changed while they ran, and is the fingerprint of the tests they ran,
+// for the release to carry, for a tree check finds Go in, a root module
+// or nested ones; none for another.
 func checkedAndFiled(here repo.Repo, cfg config.Config, tag, source string,
-	ask releaseCheckAsk, out io.Writer) error {
+	ask releaseCheckAsk, out io.Writer) (carriedFile, error) {
 	ask.seal = &sealing{}
 	if err := releaseChecks(here, cfg, ask, nil, out); err != nil {
-		return err
+		return carriedFile{}, err
 	}
 	if err := releaseStillAt(here, source); err != nil {
-		return err
+		return carriedFile{}, err
 	}
-	if !hasGoMod(here) {
-		return nil
+	if !hasModules(here) {
+		return carriedFile{}, nil
 	}
-	return fileFingerprint(here, tag, ask.seal, out)
+	return fileFingerprint(here, tag, source, ask.seal, out)
 }
 
 // releaseSource captures a clean checkout before its checks begin.

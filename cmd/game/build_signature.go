@@ -288,7 +288,8 @@ func buildSelf(here repo.Repo, stamp string, by runner, out io.Writer) error {
 			}
 		}
 		defer os.Remove(signature)
-		if err := checkBuildSignature(here.Dir(), binary, signature, public); err != nil {
+		err = checkBuildSignature(here.Dir(), binary, signature, public)
+		if err != nil {
 			return fmt.Errorf("build: final signature check: %w", err)
 		}
 		after, err := stagedBuildDigest(binary)
@@ -296,7 +297,8 @@ func buildSelf(here repo.Repo, stamp string, by runner, out io.Writer) error {
 			return fmt.Errorf("build: read staged game: %w", err)
 		}
 		if before != after {
-			return errors.New("build: staged game changed while its signature was checked")
+			return errors.New("build: staged game changed while " +
+				"its signature was checked")
 		}
 	}
 	if err := installPair(binary, signature, destination); err != nil {

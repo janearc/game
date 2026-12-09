@@ -48,7 +48,8 @@ func (policy *PriorityPolicy) live() error {
 	if err != nil {
 		return fmt.Errorf("priority verifier is unavailable: %w", err)
 	}
-	if snapshot.Principal() != policy.Principal || snapshot.Fingerprint() != current.Fingerprint() {
+	if snapshot.Principal() != policy.Principal ||
+		snapshot.Fingerprint() != current.Fingerprint() {
 		return errors.New("priority verifier does not match machine policy")
 	}
 	return nil
@@ -105,8 +106,8 @@ func (queue Queue) PreparePriority(run Run) (*PriorityReservation, error) {
 	if err != nil {
 		return nil, err
 	}
-	request, err := priority.New(identity, queue.kind(), hex.EncodeToString(id[:]),
-		digest, queue.now())
+	request, err := priority.New(identity, queue.kind(),
+		hex.EncodeToString(id[:]), digest, queue.now())
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +115,9 @@ func (queue Queue) PreparePriority(run Run) (*PriorityReservation, error) {
 }
 
 // Request is the immutable approval challenge.
-func (reservation *PriorityReservation) Request() priority.Request { return reservation.request }
+func (reservation *PriorityReservation) Request() priority.Request {
+	return reservation.request
+}
 
 // identity names the queue by the SHA-256 of its folder's absolute path, with
 // symbolic links resolved, written in hex. A request binds to it, so an
@@ -150,7 +153,8 @@ func ticketDigest(lane string, run ticket) (string, error) {
 
 // Join verifies and consumes the signed request, then publishes its ticket
 // under the same admission lock. A failure burns a consumed nonce.
-func (reservation *PriorityReservation) Join(ctx context.Context, signature []byte) (*Seat, error) {
+func (reservation *PriorityReservation) Join(ctx context.Context,
+	signature []byte) (*Seat, error) {
 	queue := reservation.queue
 	var seat *Seat
 	err := queue.withAdmission(ctx, func() error {
@@ -181,7 +185,8 @@ func (reservation *PriorityReservation) publish(
 	}
 	for _, run := range standing.ahead {
 		if run.protocol != priorityProtocol {
-			return nil, errors.New("priority requires waiting Games that support the priority protocol")
+			return nil, errors.New("priority requires waiting Games " +
+				"that support the priority protocol")
 		}
 	}
 	joining, err := os.CreateTemp(queue.dir, joiningLead+"*")
@@ -199,7 +204,8 @@ func (reservation *PriorityReservation) publish(
 	}
 	run := reservation.run
 	joined := queue.now()
-	entry := fmt.Sprintf("%020d-%d-%s", joined.UnixNano(), queue.pid, reservation.request.Ticket[:16])
+	entry := fmt.Sprintf("%020d-%d-%s", joined.UnixNano(), queue.pid,
+		reservation.request.Ticket[:16])
 	encoded, err := reservation.request.Bytes()
 	if err != nil {
 		return nil, err

@@ -27,7 +27,9 @@ func (cfg Config) CoverFloor() int {
 
 // CoverAllowed is the files the floor leaves out, each with the reason
 // the project gave, from `cover allow FILE REASON` in .game.
-func (cfg Config) CoverAllowed() map[string]string { return maps.Clone(cfg.coverAllow) }
+func (cfg Config) CoverAllowed() map[string]string {
+	return maps.Clone(cfg.coverAllow)
+}
 
 // setCover is "cover N", a floor, or "cover allow file reason", a file
 // left out of it. the floor is the builder's from the dotfile, and a

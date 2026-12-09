@@ -110,9 +110,9 @@ func buildAtCurrentTip(here repo.Repo, cfg config.Config, maker string,
 	if err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(here.Path("cmd"))
+	listed, err := commandsToBuild(here.Dir(), "")
 	if err != nil {
-		return fmt.Errorf("no cmd/ directory to build")
+		return err
 	}
 	commit, stamp := stamped(here, maker)
 	if err := makeBin(here.Dir()); err != nil {
@@ -121,19 +121,17 @@ func buildAtCurrentTip(here repo.Repo, cfg config.Config, maker string,
 	if err := bakeNever(here, cfg, out); err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		program := filepath.Join("bin", name)
+	for _, each := range listed {
+		name := each.Name
+		program := each.program()
 		if cfg.Named() == "game" && name == "game" && isGameModule(here) {
 			if err := buildSelf(here, stamp, by, out); err != nil {
 				return err
 			}
 		} else {
-			_, err := by(here.Dir(), "go", "build", "-trimpath", "-ldflags",
-				stamp, "-o", program, "./cmd/"+name)
+			_, err := by(each.dir(here.Dir()), "go", "build", "-trimpath",
+				"-ldflags", stamp, "-o", each.output(here.Dir()),
+				each.Package)
 			if err != nil {
 				return err
 			}
@@ -158,7 +156,9 @@ func buildAtCurrentTip(here repo.Repo, cfg config.Config, maker string,
 // this machine. A human shell has no session unless one was supplied.
 func madeBy(here repo.Repo) string {
 	host, _ := os.Hostname()
-	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "KEEL_SID"} {
+	for _, name := range []string{
+		"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "KEEL_SID",
+	} {
 		if sid := os.Getenv(name); sessionID.MatchString(sid) {
 			return builder(here, sid, host)
 		}
@@ -252,7 +252,8 @@ func signGo(dir, program string, by runner, goos string) error {
 }
 
 // syncClaimedBuild advances a paired binary build before inputs are selected.
-func syncClaimedBuild(here repo.Repo, cfg config.Config, out io.Writer) (bool, error) {
+func syncClaimedBuild(here repo.Repo, cfg config.Config,
+	out io.Writer) (bool, error) {
 	stuck, err := isStuck(here)
 	if err != nil || !stuck {
 		return false, err

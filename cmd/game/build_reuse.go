@@ -17,7 +17,8 @@ import (
 // checked or made, before either file can replace the previous build.
 func stagedBuildDigest(path string) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	file, err := os.OpenFile(path, flags, 0)
 	if err != nil {
 		return digest, err
 	}

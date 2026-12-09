@@ -1,14 +1,8 @@
 package fingerprint
 
-import (
-	"fmt"
-	"os"
-	"strings"
+import "strings"
 
-	"github.com/janearc/game/internal/repo"
-)
-
-// folderMode and fileMode are what the folder and the file are made with:
+// folderMode and fileMode are what a folder and a file are made with:
 // the owner writes, everyone reads, defined by sys/stat.h's bits.
 const (
 	folderMode = 0o755
@@ -22,21 +16,9 @@ func FileName(tag string) string {
 	return FilePrefix + safe + FileSuffix
 }
 
-// Write files the fingerprint under Folder, named for the release's tag,
-// through an os.Root on the repository, and says where, relative to it.
-func Write(here repo.Repo, made Fingerprint, tag string) (string, error) {
-	root, err := os.OpenRoot(here.Dir())
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-	if err := root.MkdirAll(Folder, folderMode); err != nil {
-		return "", fmt.Errorf("fingerprint: %w", err)
-	}
-	filed := Folder + "/" + FileName(tag)
-	err = root.WriteFile(filed, []byte(made.Text()), fileMode)
-	if err != nil {
-		return "", fmt.Errorf("fingerprint: %w", err)
-	}
-	return filed, nil
+// Path is where a release carries its fingerprint, from the top of the
+// release's tree: its name under Folder. it is never written in the
+// working tree; the release commit holds it.
+func Path(tag string) string {
+	return Folder + "/" + FileName(tag)
 }

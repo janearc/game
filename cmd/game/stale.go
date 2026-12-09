@@ -11,6 +11,7 @@ import (
 	"github.com/janearc/game/internal/config"
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/evidence"
+	"github.com/janearc/game/internal/modules"
 )
 
 // nothingRun is what check says when it has no go test to run.
@@ -77,29 +78,50 @@ func (pending *filing) onlyStale(module string, out,
 	errs io.Writer) lister {
 	return func(dir string, rapid bool, by runner) ([]string, []string,
 		error) {
-		listing, err := by(dir, "go", "list", "-f", testedFormat,
-			"./...")
-		if err != nil {
-			return nil, nil, err
+		got, err := pending.staleListed(dir, rapid, by, errs)
+		if err != nil || got.whole {
+			return got.plain, got.withRapid, err
 		}
-		plain, withRapid := splitRapid(listing)
-		if count.None(len(plain) + len(withRapid)) {
-			return testable(dir, rapid, by)
-		}
-		if !rapid {
-			plain, withRapid = slices.Concat(plain, withRapid), nil
-		}
-		passed := pending.passing(errs)
-		var skipped []string
-		plain, skipped = without(plain, passed, skipped)
-		withRapid, skipped = without(withRapid, passed, skipped)
-		pending.skipped = skipped
-		saySkipped(out, module, skipped)
-		if count.None(len(plain) + len(withRapid)) {
+		pending.skipped = got.skipped
+		saySkipped(out, module, got.skipped)
+		if count.None(len(got.plain) + len(got.withRapid)) {
 			fmt.Fprint(out, nothingRun)
 		}
-		return plain, withRapid, nil
+		return got.plain, got.withRapid, nil
 	}
+}
+
+// staleListing is what --stale lists in one module: the packages to run
+// in each group, and those left out as current. whole is a module in
+// which go named no package with tests, listed the ordinary way: nothing
+// is left out, and nothing said of it.
+type staleListing struct {
+	plain, withRapid, skipped []string
+	whole                     bool
+}
+
+// staleListed is the packages with tests of the module at dir, less
+// those with a passing record under their key now.
+func (pending *filing) staleListed(dir string, rapid bool, by runner,
+	errs io.Writer) (staleListing, error) {
+	listing, err := by(dir, "go", "list", "-f", testedFormat, "./...")
+	if err != nil {
+		return staleListing{}, err
+	}
+	plain, withRapid := splitRapid(listing)
+	if count.None(len(plain) + len(withRapid)) {
+		plain, withRapid, err = testable(dir, rapid, by)
+		return staleListing{plain: plain, withRapid: withRapid,
+			whole: true}, err
+	}
+	if !rapid {
+		plain, withRapid = slices.Concat(plain, withRapid), nil
+	}
+	passed := pending.passing(errs)
+	var got staleListing
+	got.plain, got.skipped = without(plain, passed, nil)
+	got.withRapid, got.skipped = without(withRapid, passed, got.skipped)
+	return got, nil
 }
 
 // errSkippedChanged is the error of a check that skipped a package as
@@ -156,6 +178,11 @@ func without(pkgs []string, passed map[string]bool,
 // saySkipped says how many packages are not run, and their names when
 // there are few. it says nothing for none.
 func saySkipped(out io.Writer, module string, skipped []string) {
+	sayNamedSkipped(out, namedUnder(module), skipped)
+}
+
+// sayNamedSkipped is saySkipped with each package named by name.
+func sayNamedSkipped(out io.Writer, name packageNamer, skipped []string) {
 	if count.None(len(skipped)) {
 		return
 	}
@@ -164,7 +191,7 @@ func saySkipped(out io.Writer, module string, skipped []string) {
 	if len(skipped) <= fewNamed {
 		names := make([]string, count.Nothing, len(skipped))
 		for _, pkg := range skipped {
-			names = append(names, shortName(module, pkg))
+			names = append(names, name(pkg))
 		}
 		slices.Sort(names)
 		said += " (" + strings.Join(names, ", ") + ")"
@@ -174,9 +201,10 @@ func saySkipped(out io.Writer, module string, skipped []string) {
 
 // staleLister is the lister check asks for with --stale, or nil for the
 // ordinary run: when it was not asked for, when the run is fresh, or
-// when it must run all, which it says why.
-func staleLister(dir string, cfg config.Config, pending *filing,
-	out io.Writer, ask coverAsk) lister {
+// when it must run all, which it says why. a repository with nested
+// modules has it asked in each module.
+func staleLister(dir string, found []modules.Module, cfg config.Config,
+	pending *filing, out io.Writer, ask coverAsk) lister {
 	if !ask.stale || ask.fresh {
 		return nil
 	}
@@ -184,6 +212,9 @@ func staleLister(dir string, cfg config.Config, pending *filing,
 	if why := staleFloor(floor, ask.report); why != "" {
 		fmt.Fprintf(out, "check: %s; running all\n", why)
 		return nil
+	}
+	if nested := withNested(found); nested != nil {
+		return pending.staleEach(nested, out, os.Stderr)
 	}
 	return pending.onlyStale(config.Module(dir), out, os.Stderr)
 }

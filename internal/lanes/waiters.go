@@ -27,7 +27,8 @@ func (queue Queue) Waiters() (int, error) {
 			continue
 		}
 		path := filepath.Join(queue.dir, name)
-		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+		f, err := os.OpenFile(path, flags, 0)
 		if err != nil {
 			return 0, fmt.Errorf("observe queue entry: %w", err)
 		}

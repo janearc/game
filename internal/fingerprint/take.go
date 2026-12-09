@@ -5,6 +5,8 @@ import (
 	"io"
 	"maps"
 	"slices"
+
+	"github.com/janearc/game/internal/modules"
 )
 
 // partition is the packages that are reused, with their entries, and
@@ -45,7 +47,7 @@ func file(store *Store, plan Plan, ran []string, covers []Cover,
 	}
 	var kept []string
 	for _, pkg := range ran {
-		if dir, _ := dirOf(pkg, plan.Module); passed[dir] {
+		if dir, _ := plan.packageDir(pkg); passed[dir] {
 			kept = append(kept, pkg)
 		}
 	}
@@ -53,7 +55,7 @@ func file(store *Store, plan Plan, ran []string, covers []Cover,
 		kept = plan.Unmoved(kept)
 	}
 	for _, pkg := range kept {
-		dir, _ := dirOf(pkg, plan.Module)
+		dir, _ := plan.packageDir(pkg)
 		entry := Entry{Package: pkg, Key: plan.Keys[pkg].Sum}
 		for _, cover := range covers {
 			if cover.Dir == dir {
@@ -84,6 +86,10 @@ type Keyed struct {
 // and whether to run everything.
 type Plan struct {
 	Module string
+	// Modules is every module of a repository with nested ones, by which
+	// a package's directory is named from the repository root. nil names
+	// every package under Module, as a repository of one module is.
+	Modules []modules.Module
 	// Keys are by import path.
 	Keys map[string]Keyed
 	// Fresh runs every package whatever is sealed.
@@ -92,6 +98,23 @@ type Plan struct {
 	// have the key they were keyed with; an entry is filed only for
 	// those. nil says all do.
 	Unmoved func(packages []string) []string
+}
+
+// packageDir is the directory of a package of the plan: under Module,
+// or from the repository root when the plan has Modules.
+func (plan Plan) packageDir(importPath string) (string, bool) {
+	if plan.Modules == nil {
+		return dirOf(importPath, plan.Module)
+	}
+	return dirIn(importPath, plan.Modules)
+}
+
+// results is what go test said, read as the plan names packages.
+func (plan Plan) results(said string) []Result {
+	if plan.Modules == nil {
+		return ParseResults(said, plan.Module)
+	}
+	return ParseResultsIn(said, plan.Modules)
 }
 
 // Tests runs go test, with coverage, over some packages and says what it
@@ -129,7 +152,7 @@ func Take(store *Store, plan Plan, tests Tests, errs io.Writer) (Taken,
 	var taken Taken
 	for _, pkg := range slices.Sorted(maps.Keys(reused)) {
 		entry := reused[pkg]
-		dir, _ := dirOf(pkg, plan.Module)
+		dir, _ := plan.packageDir(pkg)
 		taken.Covers = append(taken.Covers, Cover{Dir: dir,
 			Statements: entry.Statements, Covered: entry.Covered})
 		taken.Results = append(taken.Results, Result{Dir: dir,
@@ -143,7 +166,7 @@ func Take(store *Store, plan Plan, tests Tests, errs io.Writer) (Taken,
 	if err != nil {
 		return taken, err
 	}
-	results := ParseResults(said, plan.Module)
+	results := plan.results(said)
 	taken.Covers = append(taken.Covers, covers...)
 	taken.Results = append(taken.Results, results...)
 	taken.Ran = stale

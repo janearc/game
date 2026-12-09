@@ -2,7 +2,9 @@
 
 this is for whoever wants a release to carry a record of itself: how
 much go and how many tests each package held, how much of it the tests
-ran, and that they passed. the code is `internal/fingerprint` (counting,
+ran, and that they passed.
+
+the code is `internal/fingerprint` (counting,
 building, rendering; no printing, no clock) and `cmd/game/fingerprint.go`
 (the verb and the release's step).
 
@@ -13,20 +15,28 @@ building, rendering; no printing, no clock) and `cmd/game/fingerprint.go`
 
     game fingerprint          run the tests with coverage, print it
     game release TAG          the same run, as the release's test step,
-                              and the fingerprint is filed
+                              and the release carries the fingerprint
 
 `game release` runs the tests exactly as `game check --cover` does: the
 same `go test` words, the same profile path. go keys its cache on the
 words, so a check that passed at a commit leaves the release's tests
-cached. before this, a release ran them without a profile and ran every
+cached.
+
+before this, a release ran them without a profile and ran every
 package again. a failing test refuses the release as it always did, and
 no fingerprint is made of a tree whose tests failed.
 
-the release files the fingerprint at `.game5/metrics/fingerprint-TAG.txt`
-(a `/` in a tag becomes `-`), through an `os.Root` on the repository.
-`.gitignore` names `.game5/metrics/fingerprint-*.txt`, so filing it does
-not dirty the tree the next release is cut from. the release commit is
-the checked commit's tree; the fingerprint is beside it, not in it.
+the fingerprint ships in the release: the release commit is the checked
+commit's tree with `.game5/metrics/fingerprint-TAG.txt` added (a `/` in
+a tag becomes `-`). its `commit` and `tree` lines are the checked
+commit's, not the release tree's.
+
+nothing is written in the working tree, so after `game release` it is
+as clean as before, and a `.gitignore` need not name the file. a
+fingerprint an older game left in the tree is not counted as a change.
+
+an earlier release's fingerprint is read from its tag: `git show
+TAG:.game5/metrics/fingerprint-TAG.txt`, on dist.
 
 ## what is in it
 
@@ -49,20 +59,29 @@ then the totals, and the commit and tree the release was cut from.
     commit 219a46...
     tree 7f3c0e...
     dirty false
-    package cmd/game code 14465 tests 28685 statements 9120 covered 9120 coverage 100.0 declared 1020 packages-passed 1
+    package cmd/game code 14465 tests 28685 statements 9120
+        covered 9120 coverage 100.0 declared 1020 packages-passed 1
     package internal/count ...
-    total code ... tests ... statements ... covered ... coverage ... declared ... packages-passed ... packages 24
+    total code ... tests ... statements ... covered ...
+        coverage ... declared ... packages-passed ... packages 24
     sha256 <64 hex>
 
     unhashed
     timing cmd/game 12.345s
     timing internal/count (cached)
 
+each `package` and `total` line is one line in the file; the indented
+second halves above are wrapped to fit this page.
+
 packages are sorted by path. coverage is tenths of a percent, rounded
 half up from the whole numbers. the `sha256` is of every byte above it,
-up to and including the line before it. `unhashed` and what follows hold
+up to and including the line before it.
+
+`unhashed` and what follows hold
 what varies from run to run (how long each package took, or that it came
-from the cache) and are not part of the hash. the same commit gives the
+from the cache) and are not part of the hash.
+
+the same commit gives the
 same hash; a changed line of code, a changed line of a test, a changed
 count of covered statements, or a different commit changes it. the order
 the packages are walked in does not.
@@ -75,28 +94,42 @@ depend on which run it was.
 
 each package with tests has one entry, `.game5/testing/fingerprints/
 <import path>/entry.game`, in game's format (a name and its words a
-line), with a `.gitignore` of `*` beside the first. it holds the package,
-its test key (`internal/keys`, game5-keys.md: the go version, the go test
+line), with a `.gitignore` of `*` beside the first.
+
+it holds the package, its test key and its coverage counts.
+
+the key is `internal/keys`, game5-keys.md: the go version, the go test
 words, the contents of every file the test binary links inside the tree,
 embedded files, testdata, the variables asked for, rapid's count and the
-build settings) and its coverage counts. Older entries with two extra
-inferred counts remain readable. Version 1 fingerprints still verify.
+build settings.
+
+Older entries with two extra inferred counts remain readable.
+Version 1 fingerprints still verify.
 
 the seal is `internal/seal`, which is pzm's seal as doc/verbs.md of
 puzzlemouth says it (declared there, not built): the file is hashed, and
 the hash is the file's last line as a comment,
-`# seal sha256:<hex>`, with ` session:<id>` after it for an agent's. it
-says one of three things: sealed and unchanged, changed since it was
-sealed, or not sealed. signing with ssh-keygen is not done.
+`# seal sha256:<hex>`, with ` session:<id>` after it for an agent's.
+
+it says one of three things: sealed and unchanged, changed since it was
+sealed, or not sealed.
+
+signing with ssh-keygen is not done.
 
 `game fingerprint` and `game release` take a package from its entry,
 and do not run it, when the entry is sealed and unchanged, is filed at
 the package's current key, and the key can see every edit (not a module
-outside the tree). anything else runs: no entry, a moved key, `--fresh`,
-or a cover floor (which is judged on every package). an entry that is
+outside the tree).
+
+anything else runs: no entry, a moved key, `--fresh`,
+or a cover floor (which is judged on every package).
+
+an entry that is
 changed since it was sealed, not sealed, cut short, or not an entry is
 said on stderr by package name, and the package runs and is sealed
-again. a package that ran and passed, and whose key did not move while
+again.
+
+a package that ran and passed, and whose key did not move while
 it ran, is sealed. an entry is written to a temporary name and renamed.
 
 the packages that run go to one go test, with the words `game check

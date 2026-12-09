@@ -37,7 +37,8 @@ func PolicyPath() (string, error) {
 // files. A same-user process can still edit the file; this is a cooperative
 // queue policy, not isolation from other processes sharing the user's UID.
 func ReadPolicy(path string) (Policy, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	file, err := os.OpenFile(path, flags, 0)
 	if err != nil {
 		return Policy{}, fmt.Errorf("priority policy %s: %w", path, err)
 	}
@@ -47,7 +48,8 @@ func ReadPolicy(path string) (Policy, error) {
 		return Policy{}, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
-		return Policy{}, errors.New("priority policy must be a regular file not writable by others")
+		return Policy{}, errors.New(
+			"priority policy must be a regular file not writable by others")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(stat.Uid) != os.Geteuid() {
@@ -78,22 +80,28 @@ func parsePolicy(text string) (Policy, error) {
 			continue
 		}
 		if line != "" {
-			return Policy{}, errors.New("priority policy must name exactly one signer")
+			return Policy{}, errors.New(
+				"priority policy must name exactly one signer")
 		}
 		line = raw
 	}
 	name, keyText, found := strings.Cut(line, " ")
 	if !found || !validPrincipal(name) {
-		return Policy{}, errors.New("priority policy needs one plain principal and an Ed25519 key")
+		return Policy{}, errors.New(
+			"priority policy needs one plain principal and an Ed25519 key")
 	}
 	fields := strings.Fields(keyText)
 	if len(fields) < 2 || fields[0] != ssh.KeyAlgoED25519 {
-		return Policy{}, errors.New("priority policy needs one plain Ed25519 public key")
+		return Policy{}, errors.New(
+			"priority policy needs one plain Ed25519 public key")
 	}
-	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(keyText)))
-	if err != nil || len(options) != 0 || len(strings.TrimSpace(string(rest))) != 0 ||
+	key, _, options, rest, err := ssh.ParseAuthorizedKey(
+		[]byte(strings.TrimSpace(keyText)))
+	if err != nil || len(options) != 0 ||
+		len(strings.TrimSpace(string(rest))) != 0 ||
 		key.Type() != ssh.KeyAlgoED25519 {
-		return Policy{}, errors.New("priority policy needs one plain Ed25519 public key")
+		return Policy{}, errors.New(
+			"priority policy needs one plain Ed25519 public key")
 	}
 	return Policy{principal: name, key: key}, nil
 }
@@ -101,10 +109,11 @@ func parsePolicy(text string) (Policy, error) {
 // validPrincipal reports whether name is one to 128 letters, digits and the
 // characters . _ @ + and hyphen.
 func validPrincipal(name string) bool {
-	return name != "" && len(name) <= 128 && strings.IndexFunc(name, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
-			r >= '0' && r <= '9' || strings.ContainsRune("._@+-", r))
-	}) < 0
+	return name != "" && len(name) <= 128 &&
+		strings.IndexFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+				r >= '0' && r <= '9' || strings.ContainsRune("._@+-", r))
+		}) < 0
 }
 
 // Principal is the exact identity trusted for priority.
@@ -123,7 +132,8 @@ func (policy Policy) Fingerprint() string {
 
 // Files creates a public-key file for the SSH agent and an allowed-signers
 // file for verification. Both must be removed with cleanup after use.
-func (policy Policy) Files(dir string) (key, signers string, cleanup func(), err error) {
+func (policy Policy) Files(dir string) (key, signers string,
+	cleanup func(), err error) {
 	if policy.key == nil || !validPrincipal(policy.principal) {
 		return "", "", nil, errors.New("priority policy is not configured")
 	}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/janearc/game/internal/fingerprint"
+	"github.com/janearc/game/internal/repo"
 )
 
 // moduleTree is a Go module of one package with one test, committed, as
@@ -126,7 +129,7 @@ func TestReleaseRefusesAFailingTestAndFilesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err = checkedAndFiled(here, blankConfig(), "v1", source,
+	_, err = checkedAndFiled(here, blankConfig(), "v1", source,
 		releaseCheckAsk{}, &out)
 	if err == nil || !strings.Contains(out.String(), "fails") {
 		t.Fatalf("a failing test was passed: %v\n%s", err, &out)
@@ -136,9 +139,9 @@ func TestReleaseRefusesAFailingTestAndFilesNothing(t *testing.T) {
 	}
 }
 
-// a release that passes files its fingerprint for the tag, says its hash,
-// and leaves the tree clean for the next release to be cut from.
-func TestReleaseFilesItsFingerprintAndLeavesTheTreeClean(t *testing.T) {
+// a release that passes takes its fingerprint for the tag, to carry in
+// the release, says its hash, and writes nothing in the working tree.
+func TestReleaseTakesItsFingerprintAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	dir := moduleTree(t, false)
 	here := repoAt(dir)
@@ -147,37 +150,119 @@ func TestReleaseFilesItsFingerprintAndLeavesTheTreeClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err = checkedAndFiled(here, blankConfig(), "v1.0.0", source,
+	carried, err := checkedAndFiled(here, blankConfig(), "v1.0.0", source,
 		releaseCheckAsk{}, &out)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, &out)
-	}
-	filed := filepath.Join(dir, ".game5", "metrics", "fingerprint-v1.0.0.txt")
-	body, err := os.ReadFile(filed)
-	if err != nil || fingerprint.Verify(string(body)) != nil {
-		t.Fatalf("filed %v\n%s", err, body)
+	if err != nil || carried.path != fingerprint.Path("v1.0.0") ||
+		fingerprint.Verify(carried.body) != nil {
+		t.Fatalf("carried %+v, %v\n%s", carried, err, &out)
 	}
 	for _, line := range []string{"package . code 4 tests 9 statements 1 " +
 		"covered 1 coverage 100.0 declared 1 packages-passed 1\n", "commit " + source} {
-		if !strings.Contains(string(body), line) {
-			t.Errorf("no %q in\n%s", line, body)
+		if !strings.Contains(carried.body, line) {
+			t.Errorf("no %q in\n%s", line, carried.body)
 		}
 	}
 	if !strings.Contains(out.String(), "release: fingerprint ") ||
-		!strings.Contains(out.String(), "filed at "+fingerprint.Folder) {
+		!strings.Contains(out.String(), "in the release at "+carried.path) {
 		t.Fatalf("did not say it:\n%s", &out)
 	}
-	if _, err := releaseSource(here); err != nil {
-		t.Fatalf("the filed fingerprint dirtied the tree: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, fingerprint.Folder)); err == nil {
+		t.Fatal("the fingerprint was written in the working tree")
 	}
 }
 
-// game release of a Go module whose repository does not ignore the
-// fingerprint files it, and still prepares: the filing happens between
-// the release's two looks at whether the tree is clean, and neither may
-// count the record as a change.
-func TestReleasePreparesAfterFilingItsFingerprint(t *testing.T) {
+// a fingerprint that names a commit other than the release's, or a
+// dirty tree, was taken of something else, and the release refuses it.
+func TestReleaseRefusesAFingerprintOfAnotherCommit(t *testing.T) {
 	t.Parallel()
+	const source = "0123456789abcdef0123456789abcdef01234567"
+	for _, who := range []fingerprint.Identity{
+		{Commit: "89abcdef0123456789abcdef0123456789abcdef"},
+		{Commit: source, Dirty: true},
+	} {
+		made := fingerprint.Build(who, nil, nil, nil)
+		if err := fromSource(made, source); !errors.Is(err,
+			errFingerprintMoved) {
+			t.Errorf("%+v taken for %s: %v", who, source, err)
+		}
+	}
+}
+
+// the anti-test: one of the release's commit, clean, is kept.
+func TestAntiReleaseKeepsAFingerprintOfItsSource(t *testing.T) {
+	t.Parallel()
+	const source = "0123456789abcdef0123456789abcdef01234567"
+	made := fingerprint.Build(fingerprint.Identity{Commit: source}, nil,
+		nil, nil)
+	if err := fromSource(made, source); err != nil {
+		t.Errorf("a fingerprint of the source refused: %v", err)
+	}
+}
+
+// profiledModule is moduleTree's passing module with the profile its
+// tests write in place, as the release's checks leave it, and its HEAD.
+func profiledModule(t *testing.T) (repo.Repo, string) {
+	t.Helper()
+	here := repoAt(moduleTree(t, false))
+	write(t, here.Path(goProfile),
+		"mode: set\nexample.test/fp/one.go:3.1,4.2 1 1\n")
+	return here, gitAt(t, here.Dir(), "rev-parse", "HEAD")
+}
+
+// moveOn commits nothing new in dir, so HEAD is another commit.
+func moveOn(t *testing.T, dir string) {
+	t.Helper()
+	gitAt(t, dir, "-c", "user.name=test", "-c",
+		"user.email=test@example.com", "-c", "commit.gpgsign=false",
+		"commit", "-q", "--allow-empty", "-m", "moved")
+}
+
+// fileFingerprint of a real module refuses a fingerprint that names a
+// commit other than the release's: one asked for another source, and
+// one whose HEAD moved on after the source was read.
+func TestFileFingerprintRefusesOneOfAnotherCommit(t *testing.T) {
+	t.Parallel()
+	here, source := profiledModule(t)
+	other := strings.Repeat("0", len(source))
+	_, err := fileFingerprint(here, "v1", other, &sealing{}, &bytes.Buffer{})
+	if !errors.Is(err, errFingerprintMoved) {
+		t.Errorf("a fingerprint for another source: %v", err)
+	}
+	moveOn(t, here.Dir())
+	_, err = fileFingerprint(here, "v1", source, &sealing{}, &bytes.Buffer{})
+	if !errors.Is(err, errFingerprintMoved) {
+		t.Errorf("a fingerprint after HEAD moved: %v", err)
+	}
+}
+
+// fileFingerprint refuses when HEAD moves while the fingerprint is
+// being taken, after it named the source.
+func TestFileFingerprintRefusesACommitWhileItIsTaken(t *testing.T) {
+	t.Parallel()
+	here, source := profiledModule(t)
+	seal := &sealing{taking: func() { moveOn(t, here.Dir()) }}
+	_, err := fileFingerprint(here, "v1", source, seal, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Errorf("a commit while the fingerprint was taken: %v", err)
+	}
+}
+
+// the anti-test: a fingerprint of the source in a still tree is kept.
+func TestAntiFileFingerprintKeepsOneOfItsSource(t *testing.T) {
+	t.Parallel()
+	here, source := profiledModule(t)
+	filed, err := fileFingerprint(here, "v1", source, &sealing{},
+		&bytes.Buffer{})
+	if err != nil || !strings.Contains(filed.body, "commit "+source) {
+		t.Errorf("a fingerprint of the source: %v\n%s", err, filed.body)
+	}
+}
+
+// fingerprintFixture is stickyFixture's first clone with a Go module of
+// one passing test committed, whose .gitignore does not name the
+// fingerprint, and the road and dist.
+func fingerprintFixture(t *testing.T) (repo.Repo, string, string) {
+	t.Helper()
 	one, _, road, dist := stickyFixture(t)
 	// bin/ is ignored as in every real repository, for go test's coverage
 	// profiles; the fingerprint's own path is deliberately not.
@@ -189,23 +274,75 @@ func TestReleasePreparesAfterFilingItsFingerprint(t *testing.T) {
 			"func TestOne(t *testing.T) {\n" +
 			"\tif One() != 1 {\n\t\tt.Fatal(\"one\")\n\t}\n}\n",
 	})
-	if ignored, _ := one.Git("check-ignore", "-q", filepath.Join(
-		fingerprint.Folder, fingerprint.FileName("v1"))); ignored != "" {
+	if _, err := one.Git("check-ignore", "-q",
+		fingerprint.Path("v1")); err == nil {
 		t.Fatal("the fixture ignores the fingerprint, so proves nothing")
 	}
+	return one, road, dist
+}
+
+// nestedOnly is a module of one passing test in dir, path its import
+// path, for a tree with no go.mod at its root.
+func nestedOnly(dir, path string) map[string]string {
+	return map[string]string{
+		dir + "/go.mod": "module " + path + "\n\ngo " + goLine() + "\n",
+		dir + "/one.go": "package one\n\n// One is one.\n" +
+			"func One() int { return 1 }\n",
+		dir + "/one_test.go": "package one\n\nimport \"testing\"\n\n" +
+			"func TestOne(t *testing.T) {\n" +
+			"\tif One() != 1 {\n\t\tt.Fatal(\"one\")\n\t}\n}\n",
+	}
+}
+
+// a release of a tree whose only modules are nested, with no go.mod at
+// its root, runs the Go checks and carries a fingerprint of both
+// modules' packages, as check would see them.
+func TestReleaseOfNestedModulesShipsTheirFingerprint(t *testing.T) {
+	t.Parallel()
+	one, _, road, dist := stickyFixture(t)
+	files := map[string]string{".gitignore": "bin/\n"}
+	maps.Copy(files, nestedOnly("left", "example.test/left"))
+	maps.Copy(files, nestedOnly("right", "example.test/right"))
+	commitFiles(t, one.Dir(), files)
 	var out bytes.Buffer
 	err := releasePrepare(one, cfgFor(t, "ada", road, dist), "v1",
 		releaseCheckAsk{}, &out, testCommit, testBuilt)
 	if err != nil {
-		st, _ := one.Git("status", "--porcelain", "-uall")
-		t.Fatalf("%v\n%s\nSTATUS:\n%s", err, &out, st)
+		t.Fatalf("%v\n%s", err, &out)
 	}
-	if !strings.Contains(out.String(), "filed at "+fingerprint.Folder) {
-		t.Errorf("no fingerprint was filed:\n%s", &out)
+	shipped := gitAt(t, one.Dir(), "show",
+		refOf("v1")+":"+fingerprint.Path("v1"))
+	for _, line := range []string{"package left ", "package right "} {
+		if !strings.Contains(shipped, line) {
+			t.Errorf("no %q in the fingerprint:\n%s", line, shipped)
+		}
 	}
-	if kept, _ := one.Git("rev-parse", "--verify", "-q",
-		refOf("v1")); kept == "" {
-		t.Error("nothing was prepared")
+}
+
+// game release of a Go module whose repository does not ignore the
+// fingerprint ships it in the release commit dist gets, at its path, as
+// taken of the commit released, and leaves the working tree as clean as
+// it found it.
+func TestReleaseShipsItsFingerprintAndLeavesTheTreeClean(t *testing.T) {
+	t.Parallel()
+	one, road, dist := fingerprintFixture(t)
+	source := gitAt(t, one.Dir(), "rev-parse", "HEAD")
+	cfg := cfgFor(t, "ada", road, dist)
+	var out bytes.Buffer
+	err := releasePrepare(one, cfg, "v1", releaseCheckAsk{}, &out,
+		testCommit, testBuilt)
+	if err == nil {
+		err = releasePush(one, cfg, "v1", pushWays{}, &out, testCommit,
+			testBuilt)
+	}
+	status := gitAt(t, one.Dir(), "status", "--porcelain", "-uall")
+	if err != nil || status != "" {
+		t.Fatalf("%v\n%s\nSTATUS:\n%s", err, &out, status)
+	}
+	shipped := gitAt(t, dist, "show", "refs/tags/v1:"+fingerprint.Path("v1"))
+	if fingerprint.Verify(shipped+"\n") != nil ||
+		!strings.Contains(shipped, "commit "+source) {
+		t.Errorf("dist's fingerprint:\n%s", shipped)
 	}
 }
 
@@ -218,10 +355,10 @@ func TestReleaseOfATreeWithNoModuleFilesNoFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = checkedAndFiled(here, blankConfig(), "v1", source,
+	carried, err := checkedAndFiled(here, blankConfig(), "v1", source,
 		releaseCheckAsk{}, &bytes.Buffer{})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || carried != (carriedFile{}) {
+		t.Fatalf("carried %+v, %v", carried, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".game5")); err == nil {
 		t.Fatal("a fingerprint was filed for a tree with no module")
@@ -294,13 +431,8 @@ func TestAntiFingerprintOfRefusesWhatItCannotRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not in module") {
 		t.Fatalf("a profile of another module: %v", err)
 	}
-	if err := fileFingerprint(here, "v1", &sealing{}, &bytes.Buffer{}); err == nil {
-		t.Fatal("a fingerprint filed from a bad profile")
-	}
-	write(t, here.Path(goProfile), "mode: set\nexample.test/fp/one.go:3.1,4.2 1 1\n")
-	write(t, here.Path(".game5"), "a file where the folder goes")
-	err = fileFingerprint(here, "v1", &sealing{}, &bytes.Buffer{})
+	_, err = fileFingerprint(here, "v1", "", &sealing{}, &bytes.Buffer{})
 	if err == nil {
-		t.Fatal("filed under a file")
+		t.Fatal("a fingerprint filed from a bad profile")
 	}
 }

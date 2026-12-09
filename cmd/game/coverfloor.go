@@ -127,7 +127,8 @@ func sayAllowed(out io.Writer, allowed map[string]string,
 
 // coverGate holds every Go package of dir, the files the tests' profile
 // has, to the floor the config says. with no floor it holds nothing; the
-// allowed files are still said.
+// allowed files are still said. each file is named from the repository
+// root through the module that holds it, nested or not.
 func coverGate(dir string, cfg config.Config, files []covered,
 	out io.Writer) error {
 	floor, allowed := cfg.CoverFloor(), cfg.CoverAllowed()
@@ -137,14 +138,12 @@ func coverGate(dir string, cfg config.Config, files []covered,
 	}
 	if count.None(len(files)) {
 		return fmt.Errorf("%w: look at %s, which should name the "+
-			"files, and at whether go test ran any package of the "+
+			"files, and at whether go test ran any package of a "+
 			"module", errNothingMeasured, goProfile)
 	}
-	prefix := config.Module(dir) + "/"
-	measured := map[string]bool{}
-	for at := range files {
-		files[at].path = strings.TrimPrefix(files[at].path, prefix)
-		measured[files[at].path] = true
+	measured, err := repositoryNamed(dir, files)
+	if err != nil {
+		return err
 	}
 	sayAllowed(out, allowed, measured)
 	generated := func(rel string) bool { return generatedFile(dir, rel) }

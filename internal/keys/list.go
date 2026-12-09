@@ -58,9 +58,11 @@ type through struct{ run Run }
 // Go is the go command on the path.
 func Go() Lister { return native{through{run: execute}} }
 
-// native streams the package graph; the small go env replies use the usual runner.
+// native streams the package graph; the small go env replies use the usual
+// runner.
 type native struct{ through }
 
+// List streams the package graph of dir and decodes each package.
 func (native) List(dir string) ([]Package, error) {
 	cmd := exec.Command("go", "list", "-deps", "-test", fields, "./...")
 	cmd.Dir = dir
@@ -79,7 +81,9 @@ func (native) List(dir string) ([]Package, error) {
 		_, _ = io.Copy(io.Discard, out)
 	}
 	if err := cmd.Wait(); err != nil {
-		return nil, errors.Join(decodeErr, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(stderr.String())))
+		failure := fmt.Errorf("go list: %w: %s", err,
+			strings.TrimSpace(stderr.String()))
+		return nil, errors.Join(decodeErr, failure)
 	}
 	return pkgs, decodeErr
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/janearc/game/internal/count"
 	"github.com/janearc/game/internal/coverprofile"
+	"github.com/janearc/game/internal/modules"
 )
 
 // covered is one file's lines, or statements for Go: how many could run,
@@ -109,9 +110,10 @@ const profileMode = 0o600
 //
 // A checkout may hold bin or bin/.cover as a link out of the tree. game
 // makes the folder, clears it and reads and writes the merged profile
-// through an os.Root on dir, which refuses the link before the tests
-// run. go writes the groups' profiles and the report by path, into what
-// the root has cleared.
+// through an os.Root on dir, which refuses the link before the tests run.
+//
+// go writes the groups' profiles and the report by path, into what the
+// root has cleared.
 func makeProfileFolder(dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -158,7 +160,7 @@ func mergeThrough(root *os.Root, dir string, kept []testGroup) error {
 		profile, err := root.ReadFile(each.profile())
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("go test of the %s packages passed "+
-				"but wrote no profile at %s: %w", each.name,
+				"but wrote no profile at %s: %w", each.label(),
 				filepath.Join(dir, each.profile()), err)
 		}
 		if err != nil {
@@ -199,19 +201,30 @@ func mergeProfiles(profiles []string) (string, error) {
 }
 
 // coverGoHTML turns the merged profile into go's html report and says
-// where it is.
+// where it is. go finds each file of the profile through the module of
+// the directory it runs in, so a repository with nested modules has a
+// report for each module, made from its own share of the profile.
 func coverGoHTML(dir string, by runner, out io.Writer) error {
+	found, err := modulesUnder(dir, nil)
+	if err != nil {
+		return err
+	}
+	if count.Positive(len(nestedOf(found))) {
+		return coverModulesHTML(dir, found, by, out)
+	}
 	if _, err := by(dir, "go", "tool", "cover", "-html="+goProfile,
 		"-o", goHTML); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(out, "cover: html report at %s\n",
+	_, err = fmt.Fprintf(out, "cover: html report at %s\n",
 		filepath.Join(dir, goHTML))
 	return err
 }
 
+// errProfile is a Go cover profile that cannot be read.
 var errProfile = errors.New("cover: invalid Go cover profile")
 
+// readCoverage is each file's statements, and those run, in a profile.
 func readCoverage(input io.Reader) ([]covered, error) {
 	profiles, err := coverprofile.Read(input)
 	if err != nil {
@@ -246,6 +259,10 @@ func clearProfiles(dir string, groups []testGroup) error {
 	names := []string{goProfile, goHTML}
 	for _, each := range groups {
 		names = append(names, each.profile())
+		if each.nested() {
+			names = append(names, modulePart(modules.Root),
+				modulePart(each.module), htmlReport(each.module))
+		}
 	}
 	for _, name := range names {
 		err = root.Remove(name)

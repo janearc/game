@@ -23,12 +23,15 @@ const folderMode = 0o755
 
 // Plan is one package's collection, as the caller asks for it.
 type Plan struct {
-	// Root is the repository, and Dir its absolute path. the module is
-	// at the top of it.
+	// Root is the repository, and Dir its absolute path.
 	Root *os.Root
 	Dir  string
-	// Module is the module's path.
+	// Module is the path of the package's module, and Rel the module's
+	// directory under Dir, slash separated: empty or "." for the module
+	// at the top. the build runs there, so its -coverpkg=./... is the
+	// module's own packages.
 	Module string
+	Rel    string
 	// Key is the package's test key; it names the package and its
 	// source.
 	Key keys.Key
@@ -66,12 +69,12 @@ func Collect(run Runner, plan Plan) (Coverage, Source, error) {
 	rel := packageDir(plan.Module, plan.Key.Package)
 	build := append([]string{"test", "-c", "-cover", "-coverpkg=./...",
 		"-o", binary}, plan.Flags...)
-	_, err = plan.with(run, plan.Dir, plan.Env, "go",
+	_, err = plan.with(run, plan.moduleDir(), plan.Env, "go",
 		append(build, packageArg(rel))...)
 	if err != nil {
 		return Coverage{}, Source{}, fmt.Errorf("reach: build: %w", err)
 	}
-	pkgDir := plan.abs(rel)
+	pkgDir := plan.abs(path.Join(plan.Rel, rel))
 	listed, err := plan.with(run, pkgDir, plan.Env, binary,
 		"-test.list", ".")
 	if err != nil {
@@ -93,6 +96,34 @@ func Collect(run Runner, plan Plan) (Coverage, Source, error) {
 // abs is a path under the repository as an absolute one.
 func (plan Plan) abs(under string) string {
 	return filepath.Join(plan.Dir, filepath.FromSlash(under))
+}
+
+// atTop is whether the plan's module is the one at the top.
+func (plan Plan) atTop() bool {
+	return plan.Rel == "" || plan.Rel == "."
+}
+
+// moduleDir is the absolute directory of the plan's module, where go is
+// asked to build and to run the package whole.
+func (plan Plan) moduleDir() string {
+	if plan.atTop() {
+		return plan.Dir
+	}
+	return plan.abs(plan.Rel)
+}
+
+// blocksOf is a test's profile read as blocks, each file named from the
+// repository root as the key names it: under Rel for a nested module,
+// whose profile names files under its own module path.
+func (plan Plan) blocksOf(profile string) ([]block, error) {
+	found, err := blocks(profile, plan.Module)
+	if plan.atTop() {
+		return found, err
+	}
+	for at := range found {
+		found[at].file = path.Join(plan.Rel, found[at].file)
+	}
+	return found, err
 }
 
 // with runs a program by run with variables set, by env when there are
@@ -195,7 +226,7 @@ func (runs *runs) one(at int, name string) Test {
 	test := Test{Name: name, File: runs.hashes.Tests[name],
 		Seconds: took, Passed: err == nil}
 	raw, read := plan.Root.ReadFile(cover + ".out")
-	found, parsed := blocks(string(raw), plan.Module)
+	found, parsed := plan.blocksOf(string(raw))
 	ran, measured, known := functionsOf(found, runs.where)
 	test.Everything = err != nil || read != nil || parsed != nil ||
 		!known || test.File == ""
@@ -218,7 +249,8 @@ func (runs *runs) one(at int, name string) Test {
 //
 // that older go fetches the newer into the test's empty HOME.
 func (plan Plan) toolchain(run Runner) []string {
-	root, err := plan.with(run, plan.Dir, plan.Env, "go", "env", "GOROOT")
+	root, err := plan.with(run, plan.moduleDir(), plan.Env, "go", "env",
+		"GOROOT")
 	root = strings.TrimSpace(root)
 	if err != nil || root == "" {
 		return nil

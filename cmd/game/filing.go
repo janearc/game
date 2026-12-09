@@ -60,6 +60,7 @@ type filing struct {
 	heard     []string
 	again     func() ([]keys.Key, error)
 	skipped   []string
+	unkeyed   []keyedModule
 	after     *keyedAfter
 }
 
@@ -95,6 +96,8 @@ func (by runner) keyLister() keys.Lister {
 	return keys.Through(keys.Run(by))
 }
 
+// command is the runner to start programs with: by, or game's own when
+// none is given.
 func (by runner) command() runner {
 	if by == nil {
 		return run
@@ -173,33 +176,17 @@ func coverageOf(field string) (float64, bool) {
 	return value, err == nil
 }
 
-// beforeTests keys the module's packages for filing, before the tests
-// run. these keys say what the tests were meant to test: go compiles a
-// package when its group starts, so they are not proof of what it
-// tested.
+// beforeTests keys the packages of the module at dir alone for filing,
+// before the tests run, as beforeTestsOf keys every module's. these keys
+// say what the tests were meant to test: go compiles a package when its
+// group starts, so they are not proof of what it tested.
 //
 // file keys the packages again after the tests and files a package
 // only when its key did not move. keys that cannot be made are said on
 // errs, and the filing then files nothing.
 func beforeTests(dir string, cfg config.Config, by runner,
 	measured bool, errs io.Writer) *filing {
-	pending := &filing{dir: dir, keyed: map[string]keys.Key{},
-		again: func() ([]keys.Key, error) {
-			return testKeys(dir, cfg, by, measured)
-		}}
-	made, err := testKeys(dir, cfg, by, measured)
-	if err == nil {
-		asking := by.keyLister()
-		pending.goVersion, err = asking.GoVersion(dir)
-	}
-	if err != nil {
-		notFiled(errs, err)
-		return pending
-	}
-	for _, key := range made {
-		pending.keyed[key.Package] = key
-	}
-	return pending
+	return beforeTestsOf(dir, nil, cfg, by, measured, errs)
 }
 
 // hear keeps what one go test said, to file after the tests.

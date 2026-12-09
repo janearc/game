@@ -88,7 +88,8 @@ func machinePath(text string) bool {
 	if !absolutePaths.MatchString(text) {
 		return false
 	}
-	outsideWeb := webLocations.ReplaceAllStringFunc(text, func(location string) string {
+	outsideWeb := webLocations.ReplaceAllStringFunc(text, func(
+		location string) string {
 		if remoteWebLocation(location) {
 			return " "
 		}

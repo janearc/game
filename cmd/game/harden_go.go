@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/janearc/game/internal/lint"
+	"github.com/janearc/game/internal/modules"
 )
 
 // rule is the name every harden finding is filed under.
@@ -27,15 +28,58 @@ func hardFinding(file, text string) lint.Finding {
 var noLine int
 
 // hardenGo finds nothing when there is no module here, or else what the
-// go analyzers find.
+// go analyzers find, run in each module of the tree from its own
+// directory, the files of the findings said from dir.
+//
+// a tree whose modules cannot be listed is asked as it was before there
+// were several: of its root go.mod alone, which is an error when it
+// cannot be read, and a go.mod below it is not read.
 func hardenGo(dir string, by runner) ([]lint.Finding, error) {
-	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	mods, err := modules.Find(dir)
+	if err != nil {
+		mods, err = rootModule(dir)
+	}
+	if err != nil {
 		return nil, err
 	}
-	return append(gosecFindings(dir, by), govulnFindings(dir, by)...), nil
+	var out []lint.Finding
+	for _, module := range mods {
+		where := moduleDir(dir, module)
+		found := append(gosecFindings(where, by), govulnFindings(where, by)...)
+		out = append(out, fromRoot(found, module.Rel)...)
+	}
+	return out, nil
+}
+
+// rootModule is the module at dir when dir holds a go.mod, none when it
+// does not, and an error when it cannot say.
+func rootModule(dir string) ([]modules.Module, error) {
+	_, err := os.Stat(filepath.Join(dir, "go.mod"))
+	switch {
+	case err == nil:
+		return []modules.Module{{Rel: modules.Root}}, nil
+	case os.IsNotExist(err):
+		return nil, nil
+	}
+	return nil, err
+}
+
+// fromRoot is the findings with the go files they name said from the
+// root of the tree, given the module's directory from the root. a
+// finding against a tool or a module path says the module it was found
+// in, as the root's own do not.
+func fromRoot(found []lint.Finding, rel string) []lint.Finding {
+	if rel == modules.Root {
+		return found
+	}
+	out := make([]lint.Finding, len(found))
+	for at, one := range found {
+		out[at] = one.Said(rel)
+		if strings.HasSuffix(one.File(), ".go") {
+			out[at] = one.Under(rel)
+		}
+	}
+	return out
 }
 
 // gosecFindings runs gosec, or says it is not here.

@@ -82,7 +82,8 @@ var (
 	}
 	mutantPzmFlags = []pzmFlag{
 		valueFlag("engine", "mutation engine: game or gomutants"),
-		{name: "package", help: "package directories, separated by commas", kind: pzmList},
+		{name: "package", kind: pzmList,
+			help: "package directories, separated by commas"},
 		valueFlag("only", "narrow the mutants by a regexp on "+
 			"file:function"),
 		valueFlag("again", "a report's survivors; with no path, the "+
@@ -92,8 +93,10 @@ var (
 		switchFlag("integration", "gomutants: test importing packages"),
 		valueFlag("mutator", "gomutants: comma-separated operator names"),
 		valueFlag("mutant-id", "gomutants: rerun one stable mutant ID"),
-		valueFlag("changed-since", "gomutants: mutate lines changed since a Git ref"),
-		switchFlag("detect-equivalent", "gomutants: check survivors for identical assembly"),
+		valueFlag("changed-since",
+			"gomutants: mutate lines changed since a Git ref"),
+		switchFlag("detect-equivalent",
+			"gomutants: check survivors for identical assembly"),
 		valueFlag("workers", "mutants at once; the default is the "+
 			"machine's"),
 		valueFlag("timeout", "override the measured time, for all "+
@@ -197,7 +200,8 @@ func pzmBasicVerbs(facts pzmFactSet) []pzmVerb {
 				switchFlag("unattended",
 					"skip pre-build, on a machine that cannot meet it"),
 			}},
-		{name: "install", help: "installs this module's built commands",
+		{name: "install", help: "installs the built commands of every " +
+			"module in this repository",
 			do: installVerb, facts: pv.NewFacts(
 				pv.WritesTo("the installation directory"), pv.Changes,
 				pv.ThisMachine, pv.NoOne, pv.Light),
@@ -226,8 +230,10 @@ func pzmWorkVerbs(facts pzmFactSet) []pzmVerb {
 			do: patchVerb, facts: facts.writeLocal,
 			flags: []pzmFlag{
 				valueFlag("from", fromHelp),
-				switchFlag("check-applicability", "test applicability in a fresh member clone"),
-				switchFlag("dry", "alias for --check-applicability; refreshes the member clone"),
+				switchFlag("check-applicability",
+					"test applicability in a fresh member clone"),
+				switchFlag("dry", "alias for --check-applicability; "+
+					"refreshes the member clone"),
 			}},
 		{name: "run",
 			help: "runs a configured run; NAME -- ARGS gives " +
@@ -251,36 +257,55 @@ func pzmWorkVerbs(facts pzmFactSet) []pzmVerb {
 			}},
 		{name: "status",
 			help: "says which packages need testing, running none",
-			do:   bareVerb("status", "shows package test status", statusVerb), facts: facts.readLight},
+			do: bareVerb("status", "shows package test status",
+				statusVerb), facts: facts.readLight},
 		{name: "reach",
 			help: "says which tests a change reaches; " +
 				"--collect files evidence",
 			do: reachVerb, facts: facts.writeLocal,
 			flags: reachPzmFlags},
 		{name: "trees", help: "shows the road and dist",
-			do: bareVerb("trees", "shows the road and dist", trees), facts: facts.readLight},
+			do:    bareVerb("trees", "shows the road and dist", trees),
+			facts: facts.readLight},
 		{name: "ready", help: "previews unmerged origin branches against " +
 			"current or named branch",
-			do: readyVerb, facts: pv.NewFacts(pv.WritesTo("a temporary repository"),
+			do: readyVerb, facts: pv.NewFacts(
+				pv.WritesTo("a temporary repository"),
 				pv.Changes, pv.Outside, pv.NoOne, pv.FullCPU),
-			flags: []pzmFlag{switchFlag("all", "also show local-only and merged branches")}},
+			flags: []pzmFlag{switchFlag("all",
+				"also show local-only and merged branches")}},
 		{name: "lanes",
-			help: "shows who runs and who waits for the machine",
-			do:   bareVerb("lanes", "shows lane occupancy", laneBoard), facts: facts.readLight},
+			help:  "shows who runs and who waits for the machine",
+			do:    bareVerb("lanes", "shows lane occupancy", laneBoard),
+			facts: facts.readLight},
 		{name: "lane",
 			help: "runs a command in a lane: QUEUE -- COMMAND",
 			do:   laneVerb, facts: facts.writeRemote,
 			flags: []pzmFlag{switchFlag("priority",
 				"ask the operator to approve one priority admission")}},
 		{name: "observe", help: "sample a live process into a private report",
-			do: observeVerb, facts: facts.writeLocal, flags: []pzmFlag{valueFlag("out", "absolute output path"), valueFlag("seconds", "sample duration, 1 through 30 seconds")}},
+			do: observeVerb, facts: facts.writeLocal,
+			flags: []pzmFlag{
+				valueFlag("out", "absolute output path"),
+				valueFlag("seconds",
+					"sample duration, 1 through 30 seconds"),
+			}},
 		{name: "train", help: "submit and observe ordered training work",
 			do: trainVerb, facts: facts.writeRemote,
-			flags: []pzmFlag{valueFlag("model", "model or checkpoint"), valueFlag("manifest", "absolute input manifest path"), valueFlag("artifacts", "absolute output folder"), switchFlag("stopped", "confirm an interrupted job and all descendants have stopped"), switchFlag("json", "print the status as JSON")}},
+			flags: []pzmFlag{
+				valueFlag("model", "model or checkpoint"),
+				valueFlag("manifest", "absolute input manifest path"),
+				valueFlag("artifacts", "absolute output folder"),
+				switchFlag("stopped", "confirm an interrupted job and "+
+					"all descendants have stopped"),
+				switchFlag("json", "print the status as JSON"),
+			}},
 		{name: "gpu-handoff",
-			help: "hands a GPU lane to a trusted guardian; success is readiness only",
-			do:   gpuHandoffVerb, facts: facts.writeRemote,
-			flags: []pzmFlag{valueFlag("forward-fd", "pass an inherited file descriptor to the guardian")}},
+			help: "hands a GPU lane to a trusted guardian; " +
+				"success is readiness only",
+			do: gpuHandoffVerb, facts: facts.writeRemote,
+			flags: []pzmFlag{valueFlag("forward-fd",
+				"pass an inherited file descriptor to the guardian")}},
 		{name: "gpu-waiters", help: "reports GPU queue waiters as JSON",
 			do: gpuWaitersVerb, facts: facts.readLight},
 		{name: "convert", help: "writes .game5 from .game",
@@ -291,8 +316,9 @@ func pzmWorkVerbs(facts pzmFactSet) []pzmVerb {
 			flags: []pzmFlag{switchFlag("write",
 				"also write "+signature.Analysis)}},
 		{name: "fingerprint",
-			help: "runs the tests with coverage; prints what the tree is made of",
-			do:   fingerprintVerb, facts: facts.writeLocal},
+			help: "runs the tests with coverage; " +
+				"prints what the tree is made of",
+			do: fingerprintVerb, facts: facts.writeLocal},
 		{name: "history", help: "shows the latest release and commits",
 			do: whoVerb, facts: readRemoteFacts()},
 	}
@@ -302,14 +328,18 @@ func pzmWorkVerbs(facts pzmFactSet) []pzmVerb {
 func pzmRemoteVerbs(facts pzmFactSet) []pzmVerb {
 	return []pzmVerb{
 		{name: "push", help: "pushes this branch to the road",
-			do: bareVerb("push", "pushes the current branch to its road", pushRoad), facts: facts.writeRemote},
-		{name: "pull", help: "fast-forwards; pull preview or pull merge the road",
-			do: pullVerb, facts: facts.writeRemote,
+			do: bareVerb("push", "pushes the current branch to its road",
+				pushRoad), facts: facts.writeRemote},
+		{name: "pull",
+			help: "fast-forwards; pull preview or pull merge the road",
+			do:   pullVerb, facts: facts.writeRemote,
 			flags: []pzmFlag{
 				switchFlag("preview", "preview without changing the checkout"),
 				switchFlag("sign", "sign the resulting merge commit"),
-				valueFlag("expect", "with pull merge, require this full road commit"),
-				valueFlag("expect-head", "with pull merge, require this full local commit"),
+				valueFlag("expect",
+					"with pull merge, require this full road commit"),
+				valueFlag("expect-head",
+					"with pull merge, require this full local commit"),
 			}},
 		{name: "resolve", help: "prepares a conflict-resolution candidate",
 			do: resolveVerb, facts: facts.writeLocal},
@@ -360,7 +390,8 @@ func (declared declaredPzmVerb) run(call pzm.Call) error {
 	converting := dry && declared.described.name == "convert"
 	if dry && declared.described.name == "ready" {
 		_, err := fmt.Fprintln(call.Out(), "game ready is already a preview.\n"+
-			"Run game ready [BRANCH] to fetch origin and see unmerged branches.\n"+
+			"Run game ready [BRANCH] to fetch origin and see unmerged "+
+			"branches.\n"+
 			"--dry-run does not fetch origin.")
 		return err
 	}
@@ -369,12 +400,19 @@ func (declared declaredPzmVerb) run(call pzm.Call) error {
 			declared.described.name)
 		return err
 	}
-	here := repo.At(declared.invocation.dir, repo.Exec())
+	// the repository is the nearest directory up with settings, and the
+	// directory the person stood in is kept as the scope of what is shown
+	root := config.Root(declared.invocation.dir)
+	scope := config.ScopeOf(root, declared.invocation.dir)
+	here := repo.At(root, repo.Exec())
 	load := func() (config.Config, error) {
-		cfg, err := config.Load(declared.invocation.whose, declared.invocation.home, here.Dir())
+		whose, home := declared.invocation.whose, declared.invocation.home
+		cfg, err := config.Load(whose, home, here.Dir())
 		if err != nil {
-			return cfg, olderThanAsked(err, declared.invocation.whose, here.Dir(), gameVersion())
+			return cfg, olderThanAsked(err, whose, here.Dir(),
+				gameVersion())
 		}
+		cfg = cfg.Scoped(scope)
 		return cfg, needGame(cfg, gameVersion(), os.Stderr)
 	}
 	cfg, err := load()
@@ -416,7 +454,8 @@ func (declared declaredPzmVerb) run(call pzm.Call) error {
 		(declared.described.name == "pull" && pullPreview(call))
 	aborting := declared.described.name == "merge" && call.On("abort")
 	// a release is told by its push, which knows the tag and the dist
-	if declared.described.name != "release" && !converting && !previewing && !aborting {
+	if declared.described.name != "release" && !converting &&
+		!previewing && !aborting {
 		verb := declared.described.name
 		runHooks(hooked{here: here, cfg: cfg, verb: verb}, call.Out())
 	}

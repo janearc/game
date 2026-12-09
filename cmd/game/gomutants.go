@@ -41,7 +41,8 @@ func (told *mutantArgs) engineOptions(call pzm.Call) error {
 	switch told.engine {
 	case gameMutantEngine:
 		for _, flag := range []string{
-			"integration", "detect-equivalent", "mutator", "mutant-id", "changed-since",
+			"integration", "detect-equivalent", "mutator", "mutant-id",
+			"changed-since",
 		} {
 			if call.Given(flag) {
 				return fmt.Errorf("--%s requires --engine gomutants", flag)
@@ -52,16 +53,19 @@ func (told *mutantArgs) engineOptions(call pzm.Call) error {
 		}
 	case gomutantsEngine:
 		for _, flag := range []string{
-			"only", "again", "timeout", "bench", "sample", "within", "budget", "seed", "whole",
+			"only", "again", "timeout", "bench", "sample", "within",
+			"budget", "seed", "whole",
 		} {
 			if call.Given(flag) {
 				return fmt.Errorf("--%s requires --engine game", flag)
 			}
 		}
 		told.gomutants = gomutantsArgs{
-			integration: call.On("integration"), detectEquivalent: call.On("detect-equivalent"),
-			mutator: call.Value("mutator"), id: call.Value("mutant-id"),
-			since: call.Value("changed-since"),
+			integration:      call.On("integration"),
+			detectEquivalent: call.On("detect-equivalent"),
+			mutator:          call.Value("mutator"),
+			id:               call.Value("mutant-id"),
+			since:            call.Value("changed-since"),
 		}
 	default:
 		return fmt.Errorf("--engine wants game or gomutants, not %q", told.engine)
@@ -69,11 +73,14 @@ func (told *mutantArgs) engineOptions(call pzm.Call) error {
 	return nil
 }
 
+// gomutantsScope is one Go module and the packages of it to mutate.
 type gomutantsScope struct {
 	module   string
 	packages []string
 }
 
+// gomutantsScopes groups the asked packages by Go module, or takes every
+// package of every module when none were asked.
 func gomutantsScopes(root string, packages []string) ([]gomutantsScope, error) {
 	modules, err := mutants.Modules(root)
 	if err != nil {
@@ -85,7 +92,8 @@ func gomutantsScopes(root string, packages []string) ([]gomutantsScope, error) {
 	byModule := make(map[string][]string)
 	for _, dir := range packages {
 		if dir == "" {
-			return nil, errors.New("--package wants a directory; use . for the module root")
+			return nil, errors.New("--package wants a directory; " +
+				"use . for the module root")
 		}
 		dir = filepath.Clean(dir)
 		if !filepath.IsLocal(dir) {
@@ -110,7 +118,10 @@ func gomutantsScopes(root string, packages []string) ([]gomutantsScope, error) {
 	return scopes, nil
 }
 
-func gomutantsPackage(root, dir string, modules []string) (string, string, error) {
+// gomutantsPackage finds the innermost Go module holding the directory and
+// says the package path within it.
+func gomutantsPackage(root, dir string,
+	modules []string) (string, string, error) {
 	info, err := os.Stat(filepath.Join(root, dir))
 	if err != nil || !info.IsDir() {
 		return "", "", fmt.Errorf("--package %q is not a project directory", dir)
@@ -119,7 +130,8 @@ func gomutantsPackage(root, dir string, modules []string) (string, string, error
 	pkg := ""
 	for _, module := range modules {
 		rel, err := filepath.Rel(module, dir)
-		if err == nil && filepath.IsLocal(rel) && (best == "" || best == "." || len(module) > len(best)) {
+		if err == nil && filepath.IsLocal(rel) &&
+			(best == "" || best == "." || len(module) > len(best)) {
 			best, pkg = module, rel
 		}
 	}
@@ -132,7 +144,10 @@ func gomutantsPackage(root, dir string, modules []string) (string, string, error
 	return best, pkg, nil
 }
 
-func mutateWithGomutants(root string, known laneSet, told mutantArgs, out io.Writer) (result error) {
+// mutateWithGomutants runs the pinned gomutants engine over each scope,
+// holding the mutants lane for the whole run.
+func mutateWithGomutants(root string, known laneSet, told mutantArgs,
+	out io.Writer) (result error) {
 	if told.workers < 1 {
 		return errors.New("--workers wants one or more")
 	}
@@ -141,17 +156,20 @@ func mutateWithGomutants(root string, known laneSet, told mutantArgs, out io.Wri
 		return err
 	}
 	if told.gomutants.id != "" && len(scopes) != 1 {
-		return errors.New("--mutant-id needs --package to select one Go module")
+		return errors.New("--mutant-id needs --package to select " +
+			"one Go module")
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return err
 	}
 	cache = filepath.Join(cache, "game", "gomutants", gomutantsVersion)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt,
+		syscall.SIGTERM)
 	defer stop()
 	go stopOnce(ctx, stop)
-	held, err := takeLaneIn(ctx, known, mutantsLane, lanes.Mutating(root, told.workers, false), os.Stderr)
+	held, err := takeLaneIn(ctx, known, mutantsLane,
+		lanes.Mutating(root, told.workers, false), os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -169,9 +187,11 @@ func mutateWithGomutants(root string, known laneSet, told mutantArgs, out io.Wri
 }
 
 // The upstream command is a main package. Install its pinned module into
-// Game's tool cache without changing the module under test or relying on PATH
-// for the gomutants version. Install privately, then publish the whole binary.
-func installGomutants(ctx context.Context, cache string, out io.Writer) (string, error) {
+// Game's tool cache without changing the module under test or relying on
+// PATH for the gomutants version. Install privately, then publish the whole
+// binary.
+func installGomutants(ctx context.Context, cache string,
+	out io.Writer) (string, error) {
 	tool := filepath.Join(cache, gomutantsEngine)
 	if _, err := os.Stat(tool); err == nil {
 		return tool, nil
@@ -186,8 +206,10 @@ func installGomutants(ctx context.Context, cache string, out io.Writer) (string,
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	fmt.Fprintf(out, "Installing gomutants %s into Game's tool cache\n", gomutantsVersion)
-	cmd := gomutantsCommand(ctx, tmp, out, "go", "install", gomutantsModulePath+"@"+gomutantsVersion)
+	fmt.Fprintf(out, "Installing gomutants %s into Game's tool cache\n",
+		gomutantsVersion)
+	cmd := gomutantsCommand(ctx, tmp, out, "go", "install",
+		gomutantsModulePath+"@"+gomutantsVersion)
 	cmd.Env = append(cmd.Environ(), "GOBIN="+tmp, "GOWORK=off")
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("installing gomutants %s: %w", gomutantsVersion, err)
@@ -198,11 +220,14 @@ func installGomutants(ctx context.Context, cache string, out io.Writer) (string,
 	return tool, nil
 }
 
+// gomutantsModuleReport is the engine's report for one Go module.
 type gomutantsModuleReport struct {
 	Directory string          `json:"directory"`
 	Report    json.RawMessage `json:"report"`
 }
 
+// runGomutants runs the engine once in each scope and saves the reports,
+// failing if a run fails, a report is unreadable or a mutant survived.
 func runGomutants(ctx context.Context, tool, root, cache, tmp string,
 	scopes []gomutantsScope, told mutantArgs, out io.Writer,
 ) error {
@@ -221,7 +246,8 @@ func runGomutants(ctx context.Context, tool, root, cache, tmp string,
 		} else {
 			verdictCache = filepath.Join(cache, verdictCache+".json")
 		}
-		fmt.Fprintf(out, "mutants: gomutants %s in %s\n", gomutantsVersion, scope.module)
+		fmt.Fprintf(out, "mutants: gomutants %s in %s\n",
+			gomutantsVersion, scope.module)
 		cmd := gomutantsCommand(ctx, moduleDir, out, tool,
 			gomutantsWords(told, scope.packages, report, verdictCache)...)
 		// Each invocation owns one Go module, as Game's mutation scan does.
@@ -244,11 +270,14 @@ func runGomutants(ctx context.Context, tool, root, cache, tmp string,
 		}
 		switch {
 		case runErr != nil:
-			failed = errors.Join(failed, fmt.Errorf("gomutants in %s: %w", scope.module, runErr))
+			failed = errors.Join(failed, fmt.Errorf("gomutants in %s: %w",
+				scope.module, runErr))
 		case readErr != nil:
-			failed = errors.Join(failed, fmt.Errorf("gomutants report for %s: %w", scope.module, readErr))
+			failed = errors.Join(failed, fmt.Errorf(
+				"gomutants report for %s: %w", scope.module, readErr))
 		case score.Lived > 0 || score.Infra > 0:
-			failed = errors.Join(failed, fmt.Errorf("gomutants in %s: %d survived, %d infrastructure errors",
+			failed = errors.Join(failed, fmt.Errorf(
+				"gomutants in %s: %d survived, %d infrastructure errors",
 				scope.module, score.Lived, score.Infra))
 		}
 	}
@@ -259,8 +288,11 @@ func runGomutants(ctx context.Context, tool, root, cache, tmp string,
 	return errors.Join(failed, reportErr)
 }
 
-func gomutantsWords(told mutantArgs, packages []string, report, cache string) []string {
-	words := []string{"--workers", strconv.Itoa(told.workers), "--output", report, "--cache", cache}
+// gomutantsWords is the engine's command line for one scope.
+func gomutantsWords(told mutantArgs, packages []string,
+	report, cache string) []string {
+	words := []string{"--workers", strconv.Itoa(told.workers),
+		"--output", report, "--cache", cache}
 	mode := told.gomutants
 	if mode.integration {
 		words = append(words, "--integration")
@@ -269,7 +301,8 @@ func gomutantsWords(told mutantArgs, packages []string, report, cache string) []
 		words = append(words, "--detect-equivalent")
 	}
 	for _, opt := range []struct{ flag, value string }{
-		{"--only", mode.mutator}, {"--run-mutant-id", mode.id}, {"--changed-since", mode.since},
+		{"--only", mode.mutator}, {"--run-mutant-id", mode.id},
+		{"--changed-since", mode.since},
 	} {
 		if opt.value != "" {
 			words = append(words, opt.flag, opt.value)
@@ -278,7 +311,10 @@ func gomutantsWords(told mutantArgs, packages []string, report, cache string) []
 	return append(words, packages...)
 }
 
-func gomutantsCommand(ctx context.Context, dir string, out io.Writer, tool string, args ...string) *exec.Cmd {
+// gomutantsCommand builds the engine command, which stops with an
+// interrupt and gets a short grace before it is killed.
+func gomutantsCommand(ctx context.Context, dir string, out io.Writer,
+	tool string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, out, os.Stderr
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
@@ -286,7 +322,10 @@ func gomutantsCommand(ctx context.Context, dir string, out io.Writer, tool strin
 	return cmd
 }
 
-func writeGomutantsReport(path string, results []gomutantsModuleReport, multiple bool) error {
+// writeGomutantsReport saves the reports to path, as one report or, for
+// several modules, as a list of them.
+func writeGomutantsReport(path string, results []gomutantsModuleReport,
+	multiple bool) error {
 	if path == "" || len(results) == 0 {
 		return nil
 	}

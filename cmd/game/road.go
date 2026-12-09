@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 
 	"github.com/janearc/game/internal/config"
@@ -19,6 +20,22 @@ func orNone(url, dotfile string) string {
 		return "(none; add it to " + dotfile + ")"
 	}
 	return url
+}
+
+// releaseBranch is what a remote road takes: main, or an rc as
+// rc-v0.1.13. work branches stay on local roads.
+var releaseBranch = regexp.MustCompile(
+	`^(main|rc-v[0-9]+\.[0-9]+\.[0-9]+)$`)
+
+// leavesRefused refuses a branch that is not main or an rc when the road
+// is remote. git's own account of where the push goes is used, so a
+// remote's name and git's url rewrites count.
+func leavesRefused(here repo.Repo, road, branch string) error {
+	if releaseBranch.MatchString(branch) || !here.Leaves(road) {
+		return nil
+	}
+	return fmt.Errorf("%s is not main or an rc; the remote road %s "+
+		"takes only main and rc branches, as rc-v0.1.13", branch, road)
 }
 
 // pushRoad sends the branch you are on to the road. it says the push on
@@ -41,13 +58,20 @@ type way struct {
 }
 
 // wayFor chooses the road and then the dist, and refuses a road that is
-// also a dist.
+// also a dist, and a branch the road does not take. stick and unstick
+// commit after this, so the refusal comes before their commit.
 func wayFor(
 	here repo.Repo, cfg config.Config, con console,
 ) (*way, error) {
 	road, err := roadFor(here, cfg, con)
 	if err != nil {
 		return nil, err
+	}
+	branch, err := here.Branch()
+	if err == nil && branch != "HEAD" {
+		if err := leavesRefused(here, road, branch); err != nil {
+			return nil, err
+		}
 	}
 	dist, err := distOf(cfg, con)
 	if err != nil {
@@ -76,15 +100,18 @@ func distOf(cfg config.Config, con console) (string, error) {
 // which has chosen them does not ask again.
 func pushTo(here repo.Repo, via *way, out io.Writer) error {
 	road := via.road
-	if err := guard(here, via.dist, out); err != nil {
-		return err
-	}
 	branch, err := here.Branch()
 	if err != nil || branch == "HEAD" {
 		return fmt.Errorf(
 			"not on a branch; check one out before " +
 				"pushing to the road",
 		)
+	}
+	if err := leavesRefused(here, road, branch); err != nil {
+		return err
+	}
+	if err := guard(here, via.dist, out); err != nil {
+		return err
 	}
 	said, err := sticky.Push(here, road, branch)
 	if err != nil {

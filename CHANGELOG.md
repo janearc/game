@@ -1,5 +1,30 @@
 # changelog
 
+## v0.5.7 9 dec
+
+- a repository of several Go modules, each with its own go.mod, is
+  checked whole: vet, staticcheck, gosec, govulncheck, the tests, cover
+  and the gpu lane run in every module, not the root's alone.
+- a tree with a go.work and no go.mod at its root is a stack, and
+  `game check` passes over it, as it always has.
+- a failure below the root names its module. a directory git ignores is
+  no module. `game test` runs one go test from where it is started; to
+  choose its lanes, it asks each module of the packages it holds.
+- the release carries its fingerprint, at
+  `.game5/metrics/fingerprint-TAG.txt` in the release commit, and writes
+  nothing in the working tree, which is as clean after as before.
+- `game release` and `game verify` refuse, naming why, when the modules
+  cannot be read, rather than passing over the build of the binaries.
+- a nested module's cover profile names its directory so no two share
+  one, a dash or underscore in it too: a/b and a-b are both run.
+- `status`, `check --stale`, `fingerprint`, `reach` and `mutants` cover
+  every module, and say which module they cannot key.
+- a remote road, a url such as a GitHub repository, takes only main and
+  rc branches, as rc-v0.1.13. `game push`, `game stick` and `game
+  unstick` refuse any other branch there, before they commit or push.
+- git's own account of where a push goes decides, so a remote's name and
+  url rewrites count. a local road, a path, takes every branch as before.
+
 ## v0.5.6 6 dec
 
 - fix: fingerprint blocks release
@@ -108,6 +133,7 @@
   `bin` or `bin/.cover` is a link that leaves the tree, before any test
   runs. an absolute link is refused too, even when it points back
   inside the tree: make it a relative link inside the tree, or a folder.
+
   a link at `bin/.cover/go.html` or one of the profile names is removed,
   not followed.
 - a new mutants report, the tables `sizes` keeps in `bin/stack` and the
